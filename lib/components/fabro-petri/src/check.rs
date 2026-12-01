@@ -26,6 +26,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use fabro_types::settings::run::ArtifactToolsSettings;
 use petri_frontend_attractor::kinds::{AGENT_KIND, PROMPT_KIND};
 use petri_runtime::LoadError;
 use petri_runtime::frontend::{
@@ -88,11 +89,7 @@ pub(crate) fn engine_settings_toml(source: &str) -> String {
     else {
         return source.to_owned();
     };
-    if policy
-        .clone()
-        .try_into::<fabro_types::settings::run::ArtifactToolsSettings>()
-        .is_err()
-    {
+    if policy.clone().try_into::<ArtifactToolsSettings>().is_err() {
         return source.to_owned();
     }
     let Ok(mut document) = source.parse::<toml_edit::DocumentMut>() else {

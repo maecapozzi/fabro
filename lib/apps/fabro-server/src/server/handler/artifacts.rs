@@ -10,6 +10,7 @@ use axum::extract::rejection::BytesRejection;
 use axum::http::HeaderValue;
 use axum::routing;
 use fabro_store::{ArtifactStore, BlobStore, Error as StoreError};
+use fabro_types::settings::run::ArtifactProducerSettings;
 use fabro_types::{ARTIFACT_MAX_FILE_BYTES, ArtifactSource, Principal, RunProjection};
 use fabro_util::error::collect_chain;
 use futures_util::SinkExt as _;
@@ -163,7 +164,7 @@ async fn authorize_artifact_read(
     actor: &Principal,
     producer: &RunProjection,
     selector: Option<(&fabro_types::StageId, &str)>,
-) -> Result<Option<Vec<fabro_types::settings::run::ArtifactProducerSettings>>, Response> {
+) -> Result<Option<Vec<ArtifactProducerSettings>>, Response> {
     let Principal::Worker {
         run_id: consumer_run_id,
     } = actor
@@ -194,7 +195,7 @@ async fn authorize_artifact_read(
 }
 
 fn artifact_is_allowed(
-    allowed_producers: &[fabro_types::settings::run::ArtifactProducerSettings],
+    allowed_producers: &[ArtifactProducerSettings],
     producer: &RunProjection,
     stage_id: &fabro_types::StageId,
     relative_path: &str,
@@ -653,7 +654,6 @@ async fn get_stage_artifact(
 #[cfg(test)]
 mod tests {
     use async_zip::base::read::mem::ZipFileReader;
-    use fabro_types::settings::run::ArtifactProducerSettings;
     use fabro_types::{BlobHash, RunArtifact, StageId, test_support};
 
     use super::*;

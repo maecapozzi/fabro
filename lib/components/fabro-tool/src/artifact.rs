@@ -405,7 +405,7 @@ pub async fn get_run_artifact(
             "artifact selector has no immutable collected digest",
         ));
     };
-    if metadata_sha256.to_string() != params.expected_sha256 {
+    if metadata_sha256 != params.expected_sha256.as_str() {
         return Err(ToolError::message(
             "artifact SHA-256 does not match expected_sha256",
         ));
