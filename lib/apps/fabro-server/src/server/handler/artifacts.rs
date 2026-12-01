@@ -226,7 +226,7 @@ async fn list_run_artifacts(
         Ok(entries) => Json(RunArtifactListResponse {
             data: entries
                 .into_iter()
-                .map(|(entry, _)| run_artifact_entry_from(entry))
+                .map(|(entry, source)| run_artifact_entry_from(entry, source))
                 .collect(),
         })
         .into_response(),
@@ -460,13 +460,17 @@ async fn download_run_artifacts(
     response
 }
 
-fn run_artifact_entry_from(entry: NodeArtifact) -> RunArtifactEntry {
+fn run_artifact_entry_from(entry: NodeArtifact, source: ArtifactBytes) -> RunArtifactEntry {
     RunArtifactEntry {
         stage_id:      entry.node.to_string(),
         node_slug:     entry.node.node_id().to_string(),
         retry:         entry.retry.cast_signed(),
         relative_path: entry.filename,
         size:          entry.size.cast_signed(),
+        sha256:        match source {
+            ArtifactBytes::Captured(source) => Some(source.hash().to_string()),
+            ArtifactBytes::Store => None,
+        },
     }
 }
 
@@ -579,6 +583,30 @@ mod tests {
     use fabro_types::{BlobHash, RunArtifact, StageId, test_support};
 
     use super::*;
+
+    #[test]
+    fn run_artifact_entries_expose_only_collected_digests() {
+        let entry = NodeArtifact {
+            node:     StageId::try_new("producer", 1).expect("valid stage"),
+            retry:    1,
+            filename: "checkpoint.json".to_string(),
+            size:     7,
+        };
+        let digest = BlobHash::new(b"payload").to_string();
+
+        assert_eq!(
+            run_artifact_entry_from(
+                entry.clone(),
+                ArtifactBytes::Captured(ArtifactSource::SqliteBlob(BlobHash::new(b"payload")))
+            )
+            .sha256,
+            Some(digest)
+        );
+        assert_eq!(
+            run_artifact_entry_from(entry, ArtifactBytes::Store).sha256,
+            None
+        );
+    }
 
     #[tokio::test]
     async fn artifact_mixed_sources_keep_precedence_and_zip_contents_without_fallback() {
