@@ -168,10 +168,9 @@ pub async fn run_artifact_search(
     let mut artifacts = Vec::new();
     let mut skipped_producers = Vec::new();
     let mut next_cursor = None;
-    let mut inspected = 0;
     let mut last_completed_run = None;
     let mut last_artifact_cursor = None;
-    for run in runs {
+    for (inspected, run) in runs.into_iter().enumerate() {
         if inspected == MAX_SCANNED_PRODUCERS {
             next_cursor = if artifacts.len() == params.first {
                 last_artifact_cursor.clone()
@@ -184,7 +183,6 @@ pub async fn run_artifact_search(
             };
             break;
         }
-        inspected += 1;
         if !params.status.contains(&run.lifecycle.status.kind()) {
             skipped_producers.push(ArtifactSearchSkip {
                 run_id: run.id.to_string(),
@@ -271,7 +269,7 @@ pub async fn run_artifact_search(
                         retry,
                         relative_path: entry.relative_path.clone(),
                         size,
-                        sha256: Some(sha256.to_string()),
+                        sha256: Some(sha256.clone()),
                         digest_state: "collected",
                     });
                     last_artifact_cursor = Some(ArtifactSearchCursor {
@@ -472,10 +470,15 @@ pub fn run_artifact_get_text(result: &ArtifactGetResult) -> String {
     )
 }
 fn required(name: &str, value: String) -> ToolResult<String> {
-    let value = value.trim().to_string();
-    (!value.is_empty())
-        .then_some(value)
-        .ok_or_else(|| ToolError::message(format!("{name} is required")))
+    let trimmed_len = value.trim().len();
+    if trimmed_len == 0 {
+        return Err(ToolError::message(format!("{name} is required")));
+    }
+    if trimmed_len == value.len() {
+        Ok(value)
+    } else {
+        Ok(value.trim().to_owned())
+    }
 }
 
 #[cfg(test)]

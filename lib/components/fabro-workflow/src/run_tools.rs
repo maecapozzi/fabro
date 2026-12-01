@@ -1393,14 +1393,14 @@ mod tests {
     fn artifact_services(
         policy: Option<ArtifactToolsSettings>,
         entries: Vec<types::RunArtifactEntry>,
-        bytes: Vec<u8>,
+        bytes: &[u8],
     ) -> (FabroRunToolServices, RunId, String) {
         let run_id = RunId::new();
         let mut run = terminal_run(run_id);
         run.workflow.name = None;
         run.workflow.graph_name = Some("PRMaintenance".to_string());
         run.workflow.slug = Some("pr-maintenance".to_string());
-        let digest = hex::encode(Sha256::digest(&bytes));
+        let digest = hex::encode(Sha256::digest(bytes));
         let artifact_bytes = entries
             .iter()
             .map(|entry| {
@@ -1411,7 +1411,7 @@ mod tests {
                         entry.retry.cast_unsigned(),
                         entry.relative_path.clone(),
                     ),
-                    bytes.clone(),
+                    bytes.to_vec(),
                 )
             })
             .collect();
@@ -2209,7 +2209,7 @@ mod tests {
         let (services, run_id, _) = artifact_services(
             Some(policy),
             vec![checkpoint_entry(0, &digest), checkpoint_entry(1, &digest)],
-            bytes,
+            &bytes,
         );
         let arguments = json!({
             "workflow": "pr-maintenance",
@@ -2329,11 +2329,8 @@ mod tests {
                 stage_id:      Some("checkpoint_publish@1".to_string()),
             }],
         };
-        let (services, run_id, _) = artifact_services(
-            Some(policy),
-            vec![checkpoint_entry(0, &digest)],
-            bytes.clone(),
-        );
+        let (services, run_id, _) =
+            artifact_services(Some(policy), vec![checkpoint_entry(0, &digest)], &bytes);
         let temp_dir = tempfile::tempdir().expect("a workspace");
         let environment = host_sandbox_environment(&temp_dir).await;
 

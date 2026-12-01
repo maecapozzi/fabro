@@ -31,9 +31,9 @@ use petri_runtime::{AdmissionPass, AdmissionProblem, Runtime};
 use tracing::debug;
 
 use crate::controls::SchedulerAdmission;
-use crate::host_tools;
 use crate::providers::{self, SandboxProviderConfig};
 use crate::stage_credentials::StageCredentials;
+use crate::{check, host_tools};
 
 /// What every Petri runtime Fabro builds is configured with.
 #[derive(Clone, Default)]
@@ -84,7 +84,7 @@ impl RuntimeSpec {
                 .with_settings_toml(
                     self.settings_toml
                         .as_deref()
-                        .map(crate::check::engine_settings_toml),
+                        .map(check::engine_settings_toml),
                 )
                 .with_mcp_catalog_toml(self.mcp_catalog_toml.clone()),
         );
