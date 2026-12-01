@@ -90,6 +90,21 @@ pub trait FabroToolBackend: Send + Sync {
         limit: Option<usize>,
     ) -> anyhow::Result<Vec<fabro_types::RunStreamItem>>;
     async fn list_run_questions(&self, run_id: &RunId) -> anyhow::Result<Vec<types::ApiQuestion>>;
+    async fn list_run_artifacts(
+        &self,
+        _run_id: &RunId,
+    ) -> anyhow::Result<Vec<types::RunArtifactEntry>> {
+        Err(anyhow::anyhow!("artifact tools are not available"))
+    }
+    async fn download_run_artifact(
+        &self,
+        _run_id: &RunId,
+        _stage_id: &StageId,
+        _retry: u32,
+        _relative_path: &str,
+    ) -> anyhow::Result<Vec<u8>> {
+        Err(anyhow::anyhow!("artifact tools are not available"))
+    }
     async fn submit_run_answer(
         &self,
         run_id: &RunId,
@@ -183,6 +198,8 @@ pub const FABRO_RUN_INTERACT_TOOL_NAME: &str = "fabro_run_interact";
 pub const FABRO_RUN_GATHER_TOOL_NAME: &str = "fabro_run_gather";
 pub const FABRO_RUN_EVENTS_TOOL_NAME: &str = "fabro_run_events";
 pub const FABRO_RUN_PAIR_TOOL_NAME: &str = "fabro_run_pair";
+pub const FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME: &str = "fabro_run_artifact_search";
+pub const FABRO_RUN_ARTIFACT_GET_TOOL_NAME: &str = "fabro_run_artifact_get";
 
 static TOOL_DEFINITIONS: LazyLock<Vec<ToolDefinition>> = LazyLock::new(|| {
     vec![
@@ -221,6 +238,14 @@ static TOOL_DEFINITIONS: LazyLock<Vec<ToolDefinition>> = LazyLock::new(|| {
         tool_definition::<crate::FabroRunEventsParams>(
             FABRO_RUN_EVENTS_TOOL_NAME,
             "List, inspect, or search stored events for a Fabro workflow run.",
+        ),
+        tool_definition::<crate::FabroRunArtifactSearchParams>(
+            FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,
+            "Find immutable artifacts from eligible Fabro producer runs by exact workflow identity, artifact path, and optional exact stage ID. Results are metadata only and ordered newest producer first.",
+        ),
+        tool_definition::<crate::FabroRunArtifactGetParams>(
+            FABRO_RUN_ARTIFACT_GET_TOOL_NAME,
+            "Read one exact immutable Fabro artifact after verifying its required SHA-256 digest. Binary and oversized artifacts require native output_path; external MCP receives bounded UTF-8 text only.",
         ),
     ]
 });
