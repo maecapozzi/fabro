@@ -4,13 +4,13 @@ use fabro_types::GitHubRepositorySlug;
 use fabro_types::settings::InterpString;
 use fabro_types::settings::interp::ResolveCtx;
 use fabro_types::settings::run::{
-    ArtifactsSettings, GitAuthorSettings, HookDefinition, HookType, InterviewProviderSettings,
-    McpServerSettings, McpTransport, MergeStrategy, NotificationProviderSettings,
-    NotificationRouteSettings, PullRequestSettings, ResolvedMcpEntry, RunAgentSettings,
-    RunBranchSettings, RunCheckpointSettings, RunCloneSettings, RunExecutionSettings,
-    RunGitSettings, RunGoal, RunIntegrationsGithubSettings, RunIntegrationsSettings,
-    RunInterviewsSettings, RunModelControls, RunModelSettings, RunNamespace, RunScmSettings,
-    ScmGitHubSettings, TlsMode,
+    ArtifactProducerSettings, ArtifactToolsSettings, ArtifactsSettings, GitAuthorSettings,
+    HookDefinition, HookType, InterviewProviderSettings, McpServerSettings, McpTransport,
+    MergeStrategy, NotificationProviderSettings, NotificationRouteSettings, PullRequestSettings,
+    ResolvedMcpEntry, RunAgentSettings, RunBranchSettings, RunCheckpointSettings, RunCloneSettings,
+    RunExecutionSettings, RunGitSettings, RunGoal, RunIntegrationsGithubSettings,
+    RunIntegrationsSettings, RunInterviewsSettings, RunModelControls, RunModelSettings,
+    RunNamespace, RunScmSettings, ScmGitHubSettings, TlsMode,
 };
 use fabro_util::workspace_glob::WorkspaceGlob;
 
@@ -376,8 +376,22 @@ fn resolve_agent(
     };
 
     RunAgentSettings {
-        fabro_tools: agent.fabro_tools.unwrap_or(false),
-        mcps:        resolve_mcp_entries(&agent.mcps, mcp_server_catalog, errors),
+        fabro_tools:    agent.fabro_tools.unwrap_or(false),
+        artifact_tools: agent
+            .artifact_tools
+            .as_ref()
+            .map(|policy| ArtifactToolsSettings {
+                allowed_producers: policy
+                    .allowed_producers
+                    .iter()
+                    .map(|producer| ArtifactProducerSettings {
+                        workflow:      producer.workflow.clone(),
+                        relative_path: producer.relative_path.clone(),
+                        stage_id:      producer.stage_id.clone(),
+                    })
+                    .collect(),
+            }),
+        mcps:           resolve_mcp_entries(&agent.mcps, mcp_server_catalog, errors),
     }
 }
 

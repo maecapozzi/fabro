@@ -211,6 +211,27 @@ impl FabroToolBackend for ClientBackend {
         self.client.list_run_questions(run_id).await
     }
 
+    async fn list_run_artifacts(
+        &self,
+        run_id: &RunId,
+    ) -> anyhow::Result<Vec<types::RunArtifactEntry>> {
+        self.ensure_run_scope(run_id)?;
+        self.client.list_run_artifacts(run_id).await
+    }
+
+    async fn download_run_artifact(
+        &self,
+        run_id: &RunId,
+        stage_id: &StageId,
+        retry: u32,
+        relative_path: &str,
+    ) -> anyhow::Result<Vec<u8>> {
+        self.ensure_run_scope(run_id)?;
+        self.client
+            .download_stage_artifact(run_id, stage_id, retry, relative_path)
+            .await
+    }
+
     async fn submit_run_answer(
         &self,
         run_id: &RunId,

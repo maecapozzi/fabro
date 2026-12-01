@@ -407,10 +407,36 @@ pub struct RunAgentLayer {
     #[option(default = "false", value_type = "boolean")]
     pub fabro_tools: Option<bool>,
 
+    /// Optional allowlist for the native immutable-artifact tools.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_tools: Option<ArtifactToolsLayer>,
+
     /// Agent-scoped MCP server entries, keyed by name.
     #[serde(default, skip_serializing_if = "StickyMap::is_empty")]
     #[option(value_type = "table")]
     pub mcps: StickyMap<McpEntryLayer>,
+}
+
+/// `[run.agent.artifact_tools]` — exact producer selectors for artifact tools.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, fabro_macros::Combine)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactToolsLayer {
+    pub allowed_producers: Vec<ArtifactProducerLayer>,
+}
+
+impl Combine for ArtifactToolsLayer {
+    fn combine(self, _other: Self) -> Self {
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactProducerLayer {
+    pub workflow:      String,
+    pub relative_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_id:      Option<String>,
 }
 
 /// A single MCP entry. `type` selects the transport; `script`/`command` are

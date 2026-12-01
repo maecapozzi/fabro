@@ -4,6 +4,7 @@
               directly."
 )]
 
+mod artifact;
 mod common;
 mod create;
 mod events;
@@ -16,7 +17,14 @@ mod pair;
 mod search;
 mod workflow_version;
 
+pub use artifact::{
+    ArtifactGetResult, ArtifactSearchEntry, ArtifactSearchResult, ArtifactSearchSkip,
+    FabroRunArtifactGetParams, FabroRunArtifactSearchParams, ValidatedArtifactGet,
+    ValidatedArtifactSearch, get_run_artifact, run_artifact_get_text, run_artifact_search,
+    run_artifact_search_text,
+};
 pub use common::{
+    FABRO_RUN_ARTIFACT_GET_TOOL_NAME, FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,
     FABRO_RUN_CREATE_TOOL_NAME, FABRO_RUN_EVENTS_TOOL_NAME, FABRO_RUN_GATHER_TOOL_NAME,
     FABRO_RUN_GET_TOOL_NAME, FABRO_RUN_INTERACT_TOOL_NAME, FABRO_RUN_PAIR_TOOL_NAME,
     FABRO_RUN_SEARCH_TOOL_NAME, FABRO_WORKFLOW_VERSION_CREATE_TOOL_NAME,

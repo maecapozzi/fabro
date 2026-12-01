@@ -1464,6 +1464,36 @@ fabro_tools = false
     }
 
     #[test]
+    fn resolves_artifact_tool_allowlist_without_enabling_or_changing_fabro_tools() {
+        let settings = super::workflow_settings_from_toml(
+            r#"
+_version = 1
+
+[run.agent]
+fabro_tools = true
+
+[run.agent.artifact_tools]
+allowed_producers = [
+  { workflow = "maintenance", relative_path = "checkpoint.json", stage_id = "PRMaintenance@1" },
+]
+"#,
+        )
+        .expect("artifact tool policy should resolve");
+
+        assert!(settings.run.agent.fabro_tools);
+        assert_eq!(
+            settings
+                .run
+                .agent
+                .artifact_tools
+                .expect("configured policy")
+                .allowed_producers[0]
+                .relative_path,
+            "checkpoint.json"
+        );
+    }
+
+    #[test]
     fn higher_layer_false_overrides_lower_true() {
         let workflow = parse_settings(
             r"
