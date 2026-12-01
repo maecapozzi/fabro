@@ -19,9 +19,9 @@ mod workflow_version;
 
 pub use artifact::{
     ArtifactGetResult, ArtifactSearchEntry, ArtifactSearchResult, ArtifactSearchSkip,
-    FabroRunArtifactGetParams, FabroRunArtifactSearchParams, ValidatedArtifactGet,
-    ValidatedArtifactSearch, get_run_artifact, run_artifact_get_text, run_artifact_search,
-    run_artifact_search_text,
+    FabroRunArtifactGetParams, FabroRunArtifactSearchParams, MAX_ARTIFACT_BYTES,
+    ValidatedArtifactGet, ValidatedArtifactSearch, get_run_artifact, run_artifact_get_text,
+    run_artifact_search, run_artifact_search_text,
 };
 pub use common::{
     FABRO_RUN_ARTIFACT_GET_TOOL_NAME, FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,

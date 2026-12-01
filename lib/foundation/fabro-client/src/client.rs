@@ -2158,6 +2158,23 @@ impl Client {
         retry: u32,
         filename: &str,
     ) -> Result<Vec<u8>> {
+        self.download_stage_artifact_limited(run_id, stage_id, retry, filename, usize::MAX)
+            .await
+    }
+
+    /// Download a stage artifact while retaining no more than `max_bytes`.
+    ///
+    /// The bound is checked before appending each response chunk so callers
+    /// that need a small, trusted artifact never first build an unbounded
+    /// response buffer.
+    pub async fn download_stage_artifact_limited(
+        &self,
+        run_id: &RunId,
+        stage_id: &StageId,
+        retry: u32,
+        filename: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>> {
         let response = self
             .send_api(|client| async move {
                 client
@@ -2174,7 +2191,7 @@ impl Client {
         let mut bytes = Vec::new();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(anyhow::Error::new)?;
-            bytes.extend_from_slice(&chunk);
+            append_artifact_chunk(&mut bytes, &chunk, max_bytes)?;
         }
         Ok(bytes)
     }
@@ -2277,6 +2294,19 @@ impl Client {
         .await?;
         Ok(())
     }
+}
+
+fn append_artifact_chunk(bytes: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> Result<()> {
+    let length = bytes
+        .len()
+        .checked_add(chunk.len())
+        .ok_or_else(|| anyhow!("artifact exceeds the configured read limit"))?;
+    ensure!(
+        length <= max_bytes,
+        "artifact exceeds the configured read limit"
+    );
+    bytes.extend_from_slice(chunk);
+    Ok(())
 }
 
 fn client_state(
@@ -2388,6 +2418,17 @@ mod tests {
     use super::*;
     use crate::error::tag_with_failure;
     use crate::{AuthStore, DevTokenEntry};
+
+    #[test]
+    fn artifact_download_rejects_an_over_limit_chunk_before_appending_it() {
+        let mut bytes = b"exact".to_vec();
+
+        let error = append_artifact_chunk(&mut bytes, b"-overflow", 5)
+            .expect_err("the second chunk exceeds the configured artifact limit");
+
+        assert!(error.to_string().contains("configured read limit"));
+        assert_eq!(bytes, b"exact");
+    }
 
     fn oauth_entry(login: &str) -> OAuthEntry {
         let now = chrono::Utc::now();

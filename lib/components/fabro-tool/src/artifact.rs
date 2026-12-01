@@ -7,10 +7,13 @@ use sha2::{Digest as _, Sha256};
 
 use super::common::{FabroToolBackend, ToolError, ToolResult};
 
-const MAX_ARTIFACT_BYTES: usize = 10 * 1024 * 1024;
+/// Maximum artifact size accepted by the native read-only artifact tools.
+pub const MAX_ARTIFACT_BYTES: usize = 10 * 1024 * 1024;
+const MAX_INLINE_ARTIFACT_TEXT_BYTES: usize = 256 * 1024;
 const MAX_SCANNED_PRODUCERS: usize = 100;
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FabroRunArtifactSearchParams {
     pub workflow:      String,
     pub relative_path: String,
@@ -92,14 +95,14 @@ pub struct ArtifactSearchResult {
     pub next_cursor:       Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct ArtifactSearchCursor {
     query_sha256: String,
     run_id:       String,
     entry:        Option<ArtifactCursorEntry>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct ArtifactCursorEntry {
     stage_id:      String,
     retry:         u32,
@@ -135,11 +138,7 @@ pub async fn run_artifact_search(
         .list_store_runs()
         .await
         .map_err(|error| ToolError::from_anyhow(&error))?;
-    runs.retain(|run| {
-        run.workflow.name.as_deref() == Some(&params.workflow)
-            || run.workflow.graph_name.as_deref() == Some(&params.workflow)
-            || run.workflow.slug.as_deref() == Some(&params.workflow)
-    });
+    runs.retain(|run| run.workflow.name.as_deref() == Some(&params.workflow));
     runs.sort_by(|left, right| {
         right
             .timestamps
@@ -170,13 +169,18 @@ pub async fn run_artifact_search(
     let mut next_cursor = None;
     let mut inspected = 0;
     let mut last_completed_run = None;
+    let mut last_artifact_cursor = None;
     for run in runs {
         if inspected == MAX_SCANNED_PRODUCERS {
-            next_cursor = last_completed_run.map(|run_id| ArtifactSearchCursor {
-                query_sha256: query_sha256.clone(),
-                run_id,
-                entry: None,
-            });
+            next_cursor = if artifacts.len() == params.first {
+                last_artifact_cursor.clone()
+            } else {
+                last_completed_run.map(|run_id| ArtifactSearchCursor {
+                    query_sha256: query_sha256.clone(),
+                    run_id,
+                    entry: None,
+                })
+            };
             break;
         }
         inspected += 1;
@@ -239,6 +243,10 @@ pub async fn run_artifact_search(
                         });
                         continue;
                     }
+                    if artifacts.len() == params.first {
+                        next_cursor = last_artifact_cursor.clone();
+                        break;
+                    }
                     artifacts.push(ArtifactSearchEntry {
                         run_id: run.id.to_string(),
                         workflow: params.workflow.clone(),
@@ -250,18 +258,15 @@ pub async fn run_artifact_search(
                         sha256: Some(sha256.to_string()),
                         digest_state: "collected",
                     });
-                    if artifacts.len() == params.first {
-                        next_cursor = Some(ArtifactSearchCursor {
-                            query_sha256: query_sha256.clone(),
-                            run_id:       run.id.to_string(),
-                            entry:        Some(ArtifactCursorEntry {
-                                stage_id: entry.stage_id,
-                                retry,
-                                relative_path: entry.relative_path,
-                            }),
-                        });
-                        break;
-                    }
+                    last_artifact_cursor = Some(ArtifactSearchCursor {
+                        query_sha256: query_sha256.clone(),
+                        run_id:       run.id.to_string(),
+                        entry:        Some(ArtifactCursorEntry {
+                            stage_id: entry.stage_id,
+                            retry,
+                            relative_path: entry.relative_path,
+                        }),
+                    });
                 }
             }
             Err(error) => skipped_producers.push(ArtifactSearchSkip {
@@ -293,6 +298,7 @@ fn search_query_sha256(params: &ValidatedArtifactSearch) -> ToolResult<String> {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FabroRunArtifactGetParams {
     pub run_id:          String,
     pub stage_id:        String,
@@ -412,6 +418,11 @@ pub async fn get_run_artifact(
         ));
     }
     let text = if include_text {
+        if bytes.len() > MAX_INLINE_ARTIFACT_TEXT_BYTES {
+            return Err(ToolError::message(
+                "artifact exceeds the 256 KiB inline text limit; use native output_path",
+            ));
+        }
         Some(
             String::from_utf8(bytes.clone())
                 .map_err(|_| ToolError::message("binary artifacts require native output_path"))?,
@@ -470,6 +481,21 @@ mod tests {
             error.as_str(),
             "expected_sha256 must be a lowercase 64-character SHA-256 digest"
         );
+    }
+
+    #[test]
+    fn external_artifact_get_params_reject_native_output_path() {
+        let error = serde_json::from_value::<FabroRunArtifactGetParams>(serde_json::json!({
+            "run_id": "01KRBZW5C00000000000000001",
+            "stage_id": "build@1",
+            "retry": 1,
+            "relative_path": "checkpoint.json",
+            "expected_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "output_path": "restored/checkpoint.json",
+        }))
+        .expect_err("output_path belongs to native run-tool plumbing, not external MCP");
+
+        assert!(error.to_string().contains("output_path"));
     }
 
     #[test]

@@ -418,7 +418,7 @@ pub struct RunAgentLayer {
 }
 
 /// `[run.agent.artifact_tools]` — exact producer selectors for artifact tools.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, fabro_macros::Combine)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactToolsLayer {
     pub allowed_producers: Vec<ArtifactProducerLayer>,

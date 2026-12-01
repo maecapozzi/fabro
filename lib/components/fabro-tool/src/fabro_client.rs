@@ -7,7 +7,7 @@ use fabro_types::{
     RunIntent, RunPairStatusResponse, RunProjection, RunStreamItem, StageId,
 };
 
-use crate::{FabroToolBackend, common};
+use crate::{FabroToolBackend, MAX_ARTIFACT_BYTES, common};
 
 #[derive(Clone)]
 pub struct ClientBackend {
@@ -228,7 +228,13 @@ impl FabroToolBackend for ClientBackend {
     ) -> anyhow::Result<Vec<u8>> {
         self.ensure_run_scope(run_id)?;
         self.client
-            .download_stage_artifact(run_id, stage_id, retry, relative_path)
+            .download_stage_artifact_limited(
+                run_id,
+                stage_id,
+                retry,
+                relative_path,
+                MAX_ARTIFACT_BYTES,
+            )
             .await
     }
 

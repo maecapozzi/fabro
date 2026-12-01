@@ -400,14 +400,7 @@ async fn authorize_artifact_get(
 }
 
 fn producer_matches_run(producer: &ArtifactProducerSettings, run: &fabro_types::Run) -> bool {
-    [
-        run.workflow.name.as_deref(),
-        run.workflow.graph_name.as_deref(),
-        run.workflow.slug.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|identity| identity == producer.workflow)
+    run.workflow.name.as_deref() == Some(&producer.workflow)
 }
 
 fn parse_fabro_tool_args<T>(name: &str, args: serde_json::Value) -> fabro_tool::ToolResult<T>
@@ -1149,8 +1142,10 @@ mod tests {
 
     #[derive(Clone)]
     struct QueryBackend {
-        runs:   Vec<Run>,
-        events: Vec<RunStreamItem>,
+        runs:           Vec<Run>,
+        events:         Vec<RunStreamItem>,
+        artifacts:      BTreeMap<RunId, Vec<types::RunArtifactEntry>>,
+        artifact_bytes: BTreeMap<(RunId, String, u32, String), Vec<u8>>,
     }
 
     fn unsupported<T>() -> anyhow::Result<T> {
@@ -1258,6 +1253,31 @@ mod tests {
             unsupported()
         }
 
+        async fn list_run_artifacts(
+            &self,
+            run_id: &RunId,
+        ) -> anyhow::Result<Vec<types::RunArtifactEntry>> {
+            Ok(self.artifacts.get(run_id).cloned().unwrap_or_default())
+        }
+
+        async fn download_run_artifact(
+            &self,
+            run_id: &RunId,
+            stage_id: &fabro_types::StageId,
+            retry: u32,
+            relative_path: &str,
+        ) -> anyhow::Result<Vec<u8>> {
+            self.artifact_bytes
+                .get(&(
+                    *run_id,
+                    stage_id.to_string(),
+                    retry,
+                    relative_path.to_string(),
+                ))
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("artifact is unavailable"))
+        }
+
         async fn submit_run_answer(
             &self,
             _run_id: &RunId,
@@ -1356,9 +1376,67 @@ mod tests {
             })
             .collect();
         FabroRunToolServices {
-            backend:        Arc::new(QueryBackend { runs, events }),
+            backend:        Arc::new(QueryBackend {
+                runs,
+                events,
+                artifacts: BTreeMap::new(),
+                artifact_bytes: BTreeMap::new(),
+            }),
             current_run_id: run_id,
             artifact_tools: None,
+        }
+    }
+
+    fn artifact_services(
+        policy: Option<ArtifactToolsSettings>,
+        entries: Vec<types::RunArtifactEntry>,
+        bytes: Vec<u8>,
+    ) -> (FabroRunToolServices, RunId, String) {
+        let run_id = RunId::new();
+        let mut run = terminal_run(run_id);
+        run.workflow.name = Some("PRMaintenance".to_string());
+        run.workflow.graph_name = Some("PRMaintenance".to_string());
+        run.workflow.slug = Some("pr-maintenance".to_string());
+        let digest = hex::encode(Sha256::digest(&bytes));
+        let artifact_bytes = entries
+            .iter()
+            .map(|entry| {
+                (
+                    (
+                        run_id,
+                        entry.stage_id.clone(),
+                        entry.retry.cast_unsigned(),
+                        entry.relative_path.clone(),
+                    ),
+                    bytes.clone(),
+                )
+            })
+            .collect();
+        (
+            FabroRunToolServices {
+                backend:        Arc::new(QueryBackend {
+                    runs: vec![run],
+                    events: Vec::new(),
+                    artifacts: BTreeMap::from([(run_id, entries)]),
+                    artifact_bytes,
+                }),
+                current_run_id: RunId::new(),
+                artifact_tools: policy,
+            },
+            run_id,
+            digest,
+        )
+    }
+
+    fn checkpoint_entry(retry: i32, sha256: &str) -> types::RunArtifactEntry {
+        types::RunArtifactEntry {
+            node_slug: "checkpoint_publish".to_string(),
+            relative_path: ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+                .to_string(),
+            retry,
+            sha256: Some(sha256.to_string()),
+            size: 18,
+            stage_id: "checkpoint_publish@1".to_string(),
         }
     }
 
@@ -2111,6 +2189,155 @@ mod tests {
         let names = names(&services);
         assert!(names.contains(&fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME.to_string()));
         assert!(names.contains(&fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME.to_string()));
+    }
+
+    #[tokio::test]
+    async fn artifact_tools_enforce_the_allowlist_and_paginate_exact_checkpoint_metadata() {
+        let bytes = b"checkpoint-history".to_vec();
+        let digest = hex::encode(Sha256::digest(&bytes));
+        let policy = ArtifactToolsSettings {
+            allowed_producers: vec![ArtifactProducerSettings {
+                workflow:      "PRMaintenance".to_string(),
+                relative_path: ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+                    .to_string(),
+                stage_id:      Some("checkpoint_publish@1".to_string()),
+            }],
+        };
+        let (services, run_id, _) = artifact_services(
+            Some(policy),
+            vec![checkpoint_entry(0, &digest), checkpoint_entry(1, &digest)],
+            bytes,
+        );
+        let arguments = json!({
+            "workflow": "PRMaintenance",
+            "relative_path": ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json",
+            "stage_id": "checkpoint_publish@1",
+            "first": 1,
+        });
+
+        let first = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,
+            arguments.clone(),
+            &services,
+            None,
+            None,
+        )
+        .await
+        .expect("the eligible checkpoint metadata is found");
+        let first: Value =
+            serde_json::from_str(first.split_once('\n').expect("summary and result").1).unwrap();
+        assert_eq!(first["artifacts"][0]["run_id"], run_id.to_string());
+        assert_eq!(first["artifacts"][0]["sha256"], digest);
+        assert!(
+            first["artifacts"][0].get("text").is_none(),
+            "metadata search must not expose artifact bytes"
+        );
+        let cursor = first["next_cursor"]
+            .as_str()
+            .expect("the page has a cursor");
+
+        let second = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,
+            json!({
+                "workflow": "PRMaintenance",
+                "relative_path": ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json",
+                "stage_id": "checkpoint_publish@1",
+                "first": 1,
+                "after": cursor,
+            }),
+            &services,
+            None,
+            None,
+        )
+        .await
+        .expect("the same-run cursor advances past the exact selector");
+        let second: Value =
+            serde_json::from_str(second.split_once('\n').expect("summary and result").1).unwrap();
+        assert_eq!(second["artifacts"][0]["retry"], 1);
+        assert!(
+            second["next_cursor"].is_null(),
+            "the last page must not advertise a cursor with no later artifact"
+        );
+
+        let denied = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,
+            json!({
+                "workflow": "unrelated",
+                "relative_path": ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json",
+                "stage_id": "checkpoint_publish@1",
+            }),
+            &services,
+            None,
+            None,
+        )
+        .await
+        .expect_err("an unrelated producer is denied before querying artifacts");
+        assert_eq!(denied.as_str(), "artifact producer is not allowed");
+    }
+
+    #[tokio::test]
+    async fn artifact_get_writes_only_a_verified_exact_selector_to_native_output_path() {
+        let bytes = b"checkpoint-history".to_vec();
+        let digest = hex::encode(Sha256::digest(&bytes));
+        let policy = ArtifactToolsSettings {
+            allowed_producers: vec![ArtifactProducerSettings {
+                workflow:      "PRMaintenance".to_string(),
+                relative_path: ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+                    .to_string(),
+                stage_id:      Some("checkpoint_publish@1".to_string()),
+            }],
+        };
+        let (services, run_id, _) = artifact_services(
+            Some(policy),
+            vec![checkpoint_entry(0, &digest)],
+            bytes.clone(),
+        );
+        let temp_dir = tempfile::tempdir().expect("a workspace");
+        let environment = host_sandbox_environment(&temp_dir).await;
+
+        let output = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME,
+            json!({
+                "run_id": run_id,
+                "stage_id": "checkpoint_publish@1",
+                "retry": 0,
+                "relative_path": ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json",
+                "expected_sha256": digest,
+                "output_path": "restored/checkpoint.json",
+            }),
+            &services,
+            None,
+            Some(&environment),
+        )
+        .await
+        .expect("the exact artifact is safely restored");
+        assert!(
+            !output.contains("checkpoint-history"),
+            "native output_path must keep artifact bytes out of model context"
+        );
+        assert_eq!(
+            tokio::fs::read(temp_dir.path().join("restored/checkpoint.json"))
+                .await
+                .expect("the artifact is saved"),
+            bytes
+        );
+
+        let denied = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME,
+            json!({
+                "run_id": run_id,
+                "stage_id": "checkpoint_publish@1",
+                "retry": 0,
+                "relative_path": "unrelated.json",
+                "expected_sha256": digest,
+            }),
+            &services,
+            None,
+            Some(&environment),
+        )
+        .await
+        .expect_err("an unrelated artifact path is denied");
+        assert_eq!(denied.as_str(), "artifact producer is not allowed");
     }
 
     #[tokio::test]
