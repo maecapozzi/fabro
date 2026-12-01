@@ -5,6 +5,7 @@ use std::path::{Component, Path};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use fabro_types::settings::run::{ArtifactProducerSettings, ArtifactToolsSettings};
 use fabro_util::shell;
 use pebble_agent::ToolScheduling;
 use pebble_coding_agent::environment::{Environment, ExecOutcome, ExecRequest};
@@ -49,6 +50,9 @@ pub fn register_fabro_run_tools_with_gather_admission(
 ) -> Vec<RegisteredTool> {
     fabro_tool::tool_definitions()
         .iter()
+        .filter(|definition| {
+            !is_artifact_tool(definition.name) || services.artifact_tools.is_some()
+        })
         .map(|definition| {
             fabro_run_tool(
                 &native_tool_definition(definition),
@@ -71,10 +75,21 @@ pub fn register_named_fabro_run_tools(
     fabro_tool::tool_definitions()
         .iter()
         .filter(|definition| names.contains(&definition.name))
+        .filter(|definition| {
+            !is_artifact_tool(definition.name) || services.artifact_tools.is_some()
+        })
         .map(|definition| {
             fabro_run_tool(&native_tool_definition(definition), services.clone(), None)
         })
         .collect()
+}
+
+fn is_artifact_tool(name: &str) -> bool {
+    matches!(
+        name,
+        fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME
+            | fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME
+    )
 }
 
 fn fabro_run_tool(
@@ -269,6 +284,61 @@ async fn execute_fabro_run_tool_with_environment(
             let summary = fabro_tool::run_events_text(&result);
             render_fabro_tool_result(&summary, &result)
         }
+        fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME => {
+            let output_path = take_output_path(&mut args, environment)?;
+            let query_arguments = args.clone();
+            let params =
+                parse_fabro_tool_args::<fabro_tool::FabroRunArtifactSearchParams>(name, args)?;
+            let params = fabro_tool::ValidatedArtifactSearch::try_from(params)?;
+            authorize_artifact_search(services.artifact_tools.as_ref(), &params)?;
+            let result =
+                fabro_tool::run_artifact_search(Arc::clone(&services.backend), params).await?;
+            if let Some(output_path) = output_path {
+                let environment = environment.ok_or_else(|| {
+                    fabro_tool::ToolError::message(
+                        "output_path is available only to native workflow sandbox tools",
+                    )
+                })?;
+                let receipt =
+                    save_result(environment, name, query_arguments, &output_path, &result).await?;
+                return render_fabro_tool_result("saved Fabro artifact search results", &receipt);
+            }
+            render_fabro_tool_result(&fabro_tool::run_artifact_search_text(&result), &result)
+        }
+        fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME => {
+            let output_path = take_output_path(&mut args, environment)?;
+            let params =
+                parse_fabro_tool_args::<fabro_tool::FabroRunArtifactGetParams>(name, args)?;
+            let params = fabro_tool::ValidatedArtifactGet::try_from(params)?;
+            authorize_artifact_get(
+                services.artifact_tools.as_ref(),
+                services.backend.as_ref(),
+                &params,
+            )
+            .await?;
+            let (result, bytes) = fabro_tool::get_run_artifact(
+                Arc::clone(&services.backend),
+                params,
+                output_path.is_none(),
+            )
+            .await?;
+            if let Some(output_path) = output_path {
+                let environment = environment.ok_or_else(|| {
+                    fabro_tool::ToolError::message(
+                        "output_path is available only to native workflow sandbox tools",
+                    )
+                })?;
+                write_new_workspace_bytes(environment, &output_path, &bytes).await?;
+                let receipt = ArtifactReceipt {
+                    output_path,
+                    byte_length: bytes.len(),
+                    sha256: result.sha256.clone(),
+                    selector: result,
+                };
+                return render_fabro_tool_result("saved verified Fabro artifact", &receipt);
+            }
+            render_fabro_tool_result(&fabro_tool::run_artifact_get_text(&result), &result)
+        }
         fabro_tool::FABRO_RUN_PAIR_TOOL_NAME => {
             let params = parse_fabro_tool_args::<fabro_tool::FabroRunPairParams>(name, args)?;
             let result = fabro_tool::pair_run(
@@ -283,6 +353,57 @@ async fn execute_fabro_run_tool_with_environment(
             "unknown Fabro run tool `{name}`"
         ))),
     }
+}
+
+fn authorize_artifact_search(
+    policy: Option<&ArtifactToolsSettings>,
+    params: &fabro_tool::ValidatedArtifactSearch,
+) -> fabro_tool::ToolResult<()> {
+    let policy = policy.ok_or_else(|| {
+        fabro_tool::ToolError::message("artifact tools are not enabled for this workflow")
+    })?;
+    policy
+        .allowed_producers
+        .iter()
+        .any(|producer| {
+            producer.workflow == params.workflow
+                && producer.relative_path == params.relative_path
+                && producer
+                    .stage_id
+                    .as_ref()
+                    .is_none_or(|stage_id| params.stage_id.as_ref() == Some(stage_id))
+        })
+        .then_some(())
+        .ok_or_else(|| fabro_tool::ToolError::message("artifact producer is not allowed"))
+}
+
+async fn authorize_artifact_get(
+    policy: Option<&ArtifactToolsSettings>,
+    backend: &dyn fabro_tool::FabroToolBackend,
+    params: &fabro_tool::ValidatedArtifactGet,
+) -> fabro_tool::ToolResult<()> {
+    let policy = policy.ok_or_else(|| {
+        fabro_tool::ToolError::message("artifact tools are not enabled for this workflow")
+    })?;
+    let run = backend
+        .retrieve_run(&params.run_id)
+        .await
+        .map_err(|error| fabro_tool::ToolError::from_anyhow(&error))?;
+    let allowed = policy.allowed_producers.iter().any(|producer| {
+        producer_matches_run(producer, &run)
+            && producer.relative_path == params.relative_path
+            && producer
+                .stage_id
+                .as_deref()
+                .is_none_or(|stage_id| stage_id == params.stage_id.to_string())
+    });
+    allowed
+        .then_some(())
+        .ok_or_else(|| fabro_tool::ToolError::message("artifact producer is not allowed"))
+}
+
+fn producer_matches_run(producer: &ArtifactProducerSettings, run: &fabro_types::Run) -> bool {
+    run.workflow.slug.as_deref() == Some(&producer.workflow)
 }
 
 fn parse_fabro_tool_args<T>(name: &str, args: serde_json::Value) -> fabro_tool::ToolResult<T>
@@ -307,7 +428,10 @@ fn native_tool_definition(definition: &fabro_tool::ToolDefinition) -> fabro_tool
     let mut definition = definition.clone();
     if matches!(
         definition.name,
-        fabro_tool::FABRO_RUN_SEARCH_TOOL_NAME | fabro_tool::FABRO_RUN_EVENTS_TOOL_NAME
+        fabro_tool::FABRO_RUN_SEARCH_TOOL_NAME
+            | fabro_tool::FABRO_RUN_EVENTS_TOOL_NAME
+            | fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME
+            | fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME
     ) {
         definition.description = match definition.name {
             fabro_tool::FABRO_RUN_SEARCH_TOOL_NAME => {
@@ -315,6 +439,12 @@ fn native_tool_definition(definition: &fabro_tool::ToolDefinition) -> fabro_tool
             }
             fabro_tool::FABRO_RUN_EVENTS_TOOL_NAME => {
                 "List, inspect, or search stored events for a Fabro workflow run. In a workflow sandbox, output_path saves a versioned envelope with the exact JSON response and query arguments to a new workspace-relative file, returning only a receipt."
+            }
+            fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME => {
+                "Find immutable artifacts from eligible Fabro producer runs. In a workflow sandbox, output_path saves a versioned metadata envelope to a new workspace-relative file, returning only a receipt."
+            }
+            fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME => {
+                "Read one exact immutable Fabro artifact after verifying expected_sha256. In a workflow sandbox, output_path writes the verified artifact bytes to a new workspace-relative file and returns only a receipt; without output_path, only bounded UTF-8 text is returned."
             }
             _ => unreachable!("only search and events receive native output_path"),
         };
@@ -371,6 +501,14 @@ struct SavedResultEnvelope<'a, T> {
     tool_name: &'a str,
     arguments: Value,
     response:  &'a T,
+}
+
+#[derive(Serialize)]
+struct ArtifactReceipt {
+    output_path: String,
+    byte_length: usize,
+    sha256:      String,
+    selector:    fabro_tool::ArtifactGetResult,
 }
 
 async fn save_result<T>(
@@ -527,7 +665,7 @@ def write_all(file_descriptor, content):
         remaining = remaining[written:]
 
 
-_, _, output_path, temporary_name, expected_sha256, *stage_names = sys.argv
+_, _, output_path, temporary_name, expected_sha256, encoding, *stage_names = sys.argv
 components = output_path.split("/")
 directory_components = components[:-1]
 destination_name = components[-1]
@@ -578,6 +716,11 @@ try:
             chunk = os.read(stage_fd, 1024 * 1024)
             if not chunk:
                 break
+            if encoding == "hex":
+                try:
+                    chunk = bytes.fromhex(chunk.decode("ascii"))
+                except (UnicodeDecodeError, ValueError) as error:
+                    raise PersistenceFailure(78, "invalid staged binary result") from error
             write_all(temporary_fd, chunk)
 
     os.fsync(temporary_fd)
@@ -686,6 +829,20 @@ async fn write_new_workspace_file(
     commit_staged_result(environment, output_path, staged).await
 }
 
+async fn write_new_workspace_bytes(
+    environment: &dyn Environment,
+    output_path: &str,
+    contents: &[u8],
+) -> fabro_tool::ToolResult<()> {
+    // Environment's file facet is text-only. Hex staging keeps arbitrary
+    // artifact bytes out of model output; secure_create decodes them before
+    // publishing the same no-follow, no-overwrite destination.
+    ensure_secure_create_support(environment).await?;
+    let mut staged = stage_result(environment, &hex::encode(contents)).await?;
+    staged.sha256 = hex::encode(Sha256::digest(contents));
+    commit_staged_result_hex(environment, output_path, staged).await
+}
+
 async fn ensure_secure_create_support(environment: &dyn Environment) -> fabro_tool::ToolResult<()> {
     let command = format!(
         "if ! command -v python3 >/dev/null 2>&1; then\n\
@@ -761,7 +918,24 @@ async fn commit_staged_result(
     output_path: &str,
     staged: StagedResult,
 ) -> fabro_tool::ToolResult<()> {
-    let command = create_new_file_command(output_path, &staged);
+    commit_staged_result_with_encoding(environment, output_path, staged, "raw").await
+}
+
+async fn commit_staged_result_hex(
+    environment: &dyn Environment,
+    output_path: &str,
+    staged: StagedResult,
+) -> fabro_tool::ToolResult<()> {
+    commit_staged_result_with_encoding(environment, output_path, staged, "hex").await
+}
+
+async fn commit_staged_result_with_encoding(
+    environment: &dyn Environment,
+    output_path: &str,
+    staged: StagedResult,
+    encoding: &str,
+) -> fabro_tool::ToolResult<()> {
+    let command = create_new_file_command(output_path, &staged, encoding);
     let outcome = match environment
         .exec(ExecRequest {
             output_bytes_cap: Some(16 * 1024),
@@ -809,13 +983,14 @@ async fn cleanup_staged_result(environment: &dyn Environment, paths: &[String]) 
     }
 }
 
-fn create_new_file_command(output_path: &str, staged: &StagedResult) -> String {
+fn create_new_file_command(output_path: &str, staged: &StagedResult, encoding: &str) -> String {
     let temporary_name = format!(".fabro-result-{}.tmp", Ulid::new());
     shell::shell_join(
         ["python3", "-c", SECURE_CREATE_SCRIPT, "--", output_path]
             .into_iter()
             .chain([temporary_name.as_str()])
             .chain([staged.sha256.as_str()])
+            .chain([encoding])
             .chain(staged.paths.iter().map(String::as_str)),
     )
 }
@@ -964,13 +1139,16 @@ mod tests {
         FabroRunToolServices {
             backend:        Arc::new(ClientBackend::new(Arc::new(client))),
             current_run_id: fabro_types::RunId::new(),
+            artifact_tools: None,
         }
     }
 
     #[derive(Clone)]
     struct QueryBackend {
-        runs:   Vec<Run>,
-        events: Vec<RunStreamItem>,
+        runs:           Vec<Run>,
+        events:         Vec<RunStreamItem>,
+        artifacts:      BTreeMap<RunId, Vec<types::RunArtifactEntry>>,
+        artifact_bytes: BTreeMap<(RunId, String, u32, String), Vec<u8>>,
     }
 
     fn unsupported<T>() -> anyhow::Result<T> {
@@ -1078,6 +1256,31 @@ mod tests {
             unsupported()
         }
 
+        async fn list_run_artifacts(
+            &self,
+            run_id: &RunId,
+        ) -> anyhow::Result<Vec<types::RunArtifactEntry>> {
+            Ok(self.artifacts.get(run_id).cloned().unwrap_or_default())
+        }
+
+        async fn download_run_artifact(
+            &self,
+            run_id: &RunId,
+            stage_id: &fabro_types::StageId,
+            retry: u32,
+            relative_path: &str,
+        ) -> anyhow::Result<Vec<u8>> {
+            self.artifact_bytes
+                .get(&(
+                    *run_id,
+                    stage_id.to_string(),
+                    retry,
+                    relative_path.to_string(),
+                ))
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("artifact is unavailable"))
+        }
+
         async fn submit_run_answer(
             &self,
             _run_id: &RunId,
@@ -1176,8 +1379,67 @@ mod tests {
             })
             .collect();
         FabroRunToolServices {
-            backend:        Arc::new(QueryBackend { runs, events }),
+            backend:        Arc::new(QueryBackend {
+                runs,
+                events,
+                artifacts: BTreeMap::new(),
+                artifact_bytes: BTreeMap::new(),
+            }),
             current_run_id: run_id,
+            artifact_tools: None,
+        }
+    }
+
+    fn artifact_services(
+        policy: Option<ArtifactToolsSettings>,
+        entries: Vec<types::RunArtifactEntry>,
+        bytes: &[u8],
+    ) -> (FabroRunToolServices, RunId, String) {
+        let run_id = RunId::new();
+        let mut run = terminal_run(run_id);
+        run.workflow.name = None;
+        run.workflow.graph_name = Some("PRMaintenance".to_string());
+        run.workflow.slug = Some("pr-maintenance".to_string());
+        let digest = hex::encode(Sha256::digest(bytes));
+        let artifact_bytes = entries
+            .iter()
+            .map(|entry| {
+                (
+                    (
+                        run_id,
+                        entry.stage_id.clone(),
+                        entry.retry.cast_unsigned(),
+                        entry.relative_path.clone(),
+                    ),
+                    bytes.to_vec(),
+                )
+            })
+            .collect();
+        (
+            FabroRunToolServices {
+                backend:        Arc::new(QueryBackend {
+                    runs: vec![run],
+                    events: Vec::new(),
+                    artifacts: BTreeMap::from([(run_id, entries)]),
+                    artifact_bytes,
+                }),
+                current_run_id: RunId::new(),
+                artifact_tools: policy,
+            },
+            run_id,
+            digest,
+        )
+    }
+
+    fn checkpoint_entry(retry: i32, sha256: &str) -> types::RunArtifactEntry {
+        types::RunArtifactEntry {
+            node_slug: "checkpoint_publish".to_string(),
+            relative_path: ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+                .to_string(),
+            retry,
+            sha256: Some(sha256.to_string()),
+            size: 18,
+            stage_id: "checkpoint_publish@1".to_string(),
         }
     }
 
@@ -1863,7 +2125,10 @@ mod tests {
         for definition in fabro_tool::tool_definitions().iter().filter(|definition| {
             matches!(
                 definition.name,
-                fabro_tool::FABRO_RUN_SEARCH_TOOL_NAME | fabro_tool::FABRO_RUN_EVENTS_TOOL_NAME
+                fabro_tool::FABRO_RUN_SEARCH_TOOL_NAME
+                    | fabro_tool::FABRO_RUN_EVENTS_TOOL_NAME
+                    | fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME
+                    | fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME
             )
         }) {
             assert!(definition.parameters["properties"]["output_path"].is_null());
@@ -1884,7 +2149,7 @@ mod tests {
         let native = register_fabro_run_tools(&services);
 
         assert_eq!(fabro_tool::tool_definitions(), external);
-        assert_eq!(native.len(), external.len());
+        assert_eq!(native.len(), external.len() - 2);
         for tool in native {
             assert!(
                 tool.definition()
@@ -1903,6 +2168,217 @@ mod tests {
         );
     }
 
+    #[test]
+    fn artifact_tools_require_an_explicit_producer_allowlist() {
+        let mut services = test_services();
+        let names = |services: &FabroRunToolServices| {
+            register_fabro_run_tools(services)
+                .into_iter()
+                .map(|tool| tool.definition().name.clone())
+                .collect::<Vec<_>>()
+        };
+
+        assert!(
+            !names(&services)
+                .contains(&fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME.to_string())
+        );
+        services.artifact_tools = Some(ArtifactToolsSettings {
+            allowed_producers: vec![ArtifactProducerSettings {
+                workflow:      "maintenance".to_string(),
+                relative_path: "checkpoint.json".to_string(),
+                stage_id:      Some("PRMaintenance@1".to_string()),
+            }],
+        });
+        let names = names(&services);
+        assert!(names.contains(&fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME.to_string()));
+        assert!(names.contains(&fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME.to_string()));
+    }
+
+    #[tokio::test]
+    async fn artifact_tools_enforce_the_allowlist_and_paginate_exact_checkpoint_metadata() {
+        let bytes = b"checkpoint-history".to_vec();
+        let digest = hex::encode(Sha256::digest(&bytes));
+        let policy = ArtifactToolsSettings {
+            allowed_producers: vec![ArtifactProducerSettings {
+                workflow:      "pr-maintenance".to_string(),
+                relative_path: ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+                    .to_string(),
+                stage_id:      Some("checkpoint_publish@1".to_string()),
+            }],
+        };
+        let (services, run_id, _) = artifact_services(
+            Some(policy),
+            vec![checkpoint_entry(0, &digest), checkpoint_entry(1, &digest)],
+            &bytes,
+        );
+        let arguments = json!({
+            "workflow": "pr-maintenance",
+            "relative_path": ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json",
+            "stage_id": "checkpoint_publish@1",
+            "first": 1,
+        });
+
+        let first = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,
+            arguments.clone(),
+            &services,
+            None,
+            None,
+        )
+        .await
+        .expect("the eligible checkpoint metadata is found");
+        let first: Value =
+            serde_json::from_str(first.split_once('\n').expect("summary and result").1).unwrap();
+        assert_eq!(first["artifacts"][0]["run_id"], run_id.to_string());
+        assert_eq!(first["artifacts"][0]["sha256"], digest);
+        assert!(
+            first["artifacts"][0].get("text").is_none(),
+            "metadata search must not expose artifact bytes"
+        );
+        let cursor = first["next_cursor"]
+            .as_str()
+            .expect("the page has a cursor");
+
+        let mut invalid_cursor: Value =
+            serde_json::from_slice(&hex::decode(cursor).unwrap()).unwrap();
+        invalid_cursor["entry"]["relative_path"] = json!("missing.json");
+        let invalid_cursor = hex::encode(serde_json::to_vec(&invalid_cursor).unwrap());
+        let invalid = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,
+            json!({
+                "workflow": "pr-maintenance",
+                "relative_path": ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json",
+                "stage_id": "checkpoint_publish@1",
+                "first": 1,
+                "after": invalid_cursor,
+            }),
+            &services,
+            None,
+            None,
+        ).await.expect_err("a cursor cannot invent an artifact position");
+        assert_eq!(
+            invalid.as_str(),
+            "after refers to an artifact outside this search"
+        );
+
+        let second = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,
+            json!({
+                "workflow": "pr-maintenance",
+                "relative_path": ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json",
+                "stage_id": "checkpoint_publish@1",
+                "first": 1,
+                "after": cursor,
+            }),
+            &services,
+            None,
+            None,
+        )
+        .await
+        .expect("the same-run cursor advances past the exact selector");
+        let second: Value =
+            serde_json::from_str(second.split_once('\n').expect("summary and result").1).unwrap();
+        assert_eq!(second["artifacts"][0]["retry"], 1);
+        assert!(
+            second["next_cursor"].is_null(),
+            "the last page must not advertise a cursor with no later artifact"
+        );
+
+        let denied = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,
+            json!({
+                "workflow": "unrelated",
+                "relative_path": ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json",
+                "stage_id": "checkpoint_publish@1",
+            }),
+            &services,
+            None,
+            None,
+        )
+        .await
+        .expect_err("an unrelated producer is denied before querying artifacts");
+        assert_eq!(denied.as_str(), "artifact producer is not allowed");
+
+        let mut all_stages = services.clone();
+        all_stages
+            .artifact_tools
+            .as_mut()
+            .unwrap()
+            .allowed_producers[0]
+            .stage_id = None;
+        invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_SEARCH_TOOL_NAME,
+            arguments,
+            &all_stages,
+            None,
+            None,
+        )
+        .await
+        .expect("an all-stage grant allows a narrower exact-stage search");
+    }
+
+    #[tokio::test]
+    async fn artifact_get_writes_only_a_verified_exact_selector_to_native_output_path() {
+        let bytes = b"checkpoint-history".to_vec();
+        let digest = hex::encode(Sha256::digest(&bytes));
+        let policy = ArtifactToolsSettings {
+            allowed_producers: vec![ArtifactProducerSettings {
+                workflow:      "pr-maintenance".to_string(),
+                relative_path: ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+                    .to_string(),
+                stage_id:      Some("checkpoint_publish@1".to_string()),
+            }],
+        };
+        let (services, run_id, _) =
+            artifact_services(Some(policy), vec![checkpoint_entry(0, &digest)], &bytes);
+        let temp_dir = tempfile::tempdir().expect("a workspace");
+        let environment = host_sandbox_environment(&temp_dir).await;
+
+        let output = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME,
+            json!({
+                "run_id": run_id,
+                "stage_id": "checkpoint_publish@1",
+                "retry": 0,
+                "relative_path": ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json",
+                "expected_sha256": digest,
+                "output_path": "restored/checkpoint.json",
+            }),
+            &services,
+            None,
+            Some(&environment),
+        )
+        .await
+        .expect("the exact artifact is safely restored");
+        assert!(
+            !output.contains("checkpoint-history"),
+            "native output_path must keep artifact bytes out of model context"
+        );
+        assert_eq!(
+            tokio::fs::read(temp_dir.path().join("restored/checkpoint.json"))
+                .await
+                .expect("the artifact is saved"),
+            bytes
+        );
+
+        let denied = invoke_fabro_run_tool(
+            fabro_tool::FABRO_RUN_ARTIFACT_GET_TOOL_NAME,
+            json!({
+                "run_id": run_id,
+                "stage_id": "checkpoint_publish@1",
+                "retry": 0,
+                "relative_path": "unrelated.json",
+                "expected_sha256": digest,
+            }),
+            &services,
+            None,
+            Some(&environment),
+        )
+        .await
+        .expect_err("an unrelated artifact path is denied");
+        assert_eq!(denied.as_str(), "artifact producer is not allowed");
+    }
+
     #[tokio::test]
     async fn terminal_gather_result_is_held_until_scheduler_readmission() {
         let server = httpmock::MockServer::start_async().await;
@@ -1919,6 +2395,7 @@ mod tests {
         let services = FabroRunToolServices {
             backend:        Arc::new(ClientBackend::new(Arc::new(client)).with_run_scope(child_id)),
             current_run_id: RunId::new(),
+            artifact_tools: None,
         };
         let admission = Arc::new(CountingAdmission::new());
         let admission_for_tool: Arc<dyn GatherAdmission> = admission.clone();
@@ -1991,6 +2468,7 @@ mod tests {
         let services = FabroRunToolServices {
             backend:        Arc::new(ClientBackend::new(Arc::new(client))),
             current_run_id: parent_id,
+            artifact_tools: None,
         };
         let name = fabro_tool::FABRO_RUN_CREATE_TOOL_NAME;
         let mut args = json!({"runs":[{
@@ -2063,6 +2541,7 @@ mod tests {
                     .with_workflow_version_packager(Arc::new(SingleGraphPackager)),
             ),
             current_run_id: "01KRBZW4DW0000000000000002".parse().unwrap(),
+            artifact_tools: None,
         };
         let create_name = fabro_tool::FABRO_WORKFLOW_VERSION_CREATE_TOOL_NAME;
         let lookup_name = fabro_tool::FABRO_WORKFLOW_VERSION_LOOKUP_TOOL_NAME;

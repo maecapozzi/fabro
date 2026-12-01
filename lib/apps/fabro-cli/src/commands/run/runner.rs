@@ -18,6 +18,7 @@ use fabro_manifest::SuppliedWorkflowVersionPackager;
 use fabro_petri::controls::RunControls;
 use fabro_tool::fabro_client::ClientBackend;
 use fabro_types::RunId;
+use fabro_types::settings::run::ArtifactToolsSettings;
 use fabro_vault::{SecretStore, Vault};
 use fabro_workflow::services::FabroRunToolServices;
 use futures::{SinkExt, StreamExt};
@@ -158,6 +159,7 @@ pub(super) fn build_fabro_run_tool_services(
     worker_token: &str,
     client: fabro_client::Client,
     current_run_id: RunId,
+    artifact_tools: Option<ArtifactToolsSettings>,
 ) -> Option<FabroRunToolServices> {
     if worker_token.trim().is_empty() {
         return None;
@@ -167,6 +169,7 @@ pub(super) fn build_fabro_run_tool_services(
     Some(FabroRunToolServices {
         backend: Arc::new(backend),
         current_run_id,
+        artifact_tools,
     })
 }
 

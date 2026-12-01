@@ -26,6 +26,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use fabro_types::settings::run::ArtifactToolsSettings;
 use petri_frontend_attractor::kinds::{AGENT_KIND, PROMPT_KIND};
 use petri_runtime::LoadError;
 use petri_runtime::frontend::{
@@ -64,8 +65,44 @@ impl Bundle {
         if let Some(project) = &self.project_toml {
             files.insert(PROJECT_FILE.to_string(), project.clone());
         }
+        for (path, source) in &mut files {
+            if path == PROJECT_FILE || path == "workflow.toml" || path.ends_with("/workflow.toml") {
+                *source = engine_settings_toml(source);
+            }
+        }
         MapFiles(files)
     }
+}
+
+/// Artifact authorization belongs to Fabro's persisted run settings and API,
+/// not Petri's graph compiler. Keep the original bundle/spec untouched, and
+/// hide only this well-typed host setting from the older engine frontend.
+/// Invalid policies and other unknown keys still reach normal diagnostics.
+pub(crate) fn engine_settings_toml(source: &str) -> String {
+    let Ok(value) = toml::from_str::<toml::Value>(source) else {
+        return source.to_owned();
+    };
+    let Some(policy) = value
+        .get("run")
+        .and_then(|run| run.get("agent"))
+        .and_then(|agent| agent.get("artifact_tools"))
+    else {
+        return source.to_owned();
+    };
+    if policy.clone().try_into::<ArtifactToolsSettings>().is_err() {
+        return source.to_owned();
+    }
+    let Ok(mut document) = source.parse::<toml_edit::DocumentMut>() else {
+        return source.to_owned();
+    };
+    if let Some(agent) = document
+        .get_mut("run")
+        .and_then(|run| run.get_mut("agent"))
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        agent.remove("artifact_tools");
+    }
+    document.to_string()
 }
 
 /// What the launch binds around the file layers: the model the run's flags

@@ -1301,8 +1301,27 @@ pub struct InterviewProviderSettings {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RunAgentSettings {
     #[serde(default)]
-    pub fabro_tools: bool,
-    pub mcps:        HashMap<String, ResolvedMcpEntry>,
+    pub fabro_tools:    bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_tools: Option<ArtifactToolsSettings>,
+    pub mcps:           HashMap<String, ResolvedMcpEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactToolsSettings {
+    pub allowed_producers: Vec<ArtifactProducerSettings>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactProducerSettings {
+    /// Exact registered workflow slug; display and graph names are not
+    /// identities.
+    pub workflow:      String,
+    pub relative_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_id:      Option<String>,
 }
 
 /// An MCP entry in a run's agent settings: either an inline resolved server or

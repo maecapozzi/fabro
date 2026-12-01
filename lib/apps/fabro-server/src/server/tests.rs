@@ -7695,6 +7695,134 @@ async fn stage_artifacts_keep_same_filename_per_retry() {
 }
 
 #[tokio::test]
+async fn worker_artifact_reads_enforce_the_persisted_producer_policy() {
+    let (state, app) = jwt_auth_app();
+    let user = issue_test_user_jwt();
+    let policy = r#"
+_version = 1
+[run.agent]
+fabro_tools = true
+[[run.agent.artifact_tools.allowed_producers]]
+workflow = "pr-maintenance"
+stage_id = "checkpoint_publish@1"
+relative_path = "checkpoint.json"
+"#;
+    let mut ids = Vec::new();
+    for (entrypoint, config) in [
+        ("pr-maintenance/workflow.fabro", None),
+        ("unrelated/workflow.fabro", None),
+        ("consumer/workflow.fabro", Some(policy)),
+    ] {
+        let intent =
+            test_intent_with_bearer(&app, entrypoint, MINIMAL_DOT, config, Some(&user)).await;
+        let response = app
+            .clone()
+            .oneshot(json_bearer_request(Method::POST, "/runs", &user, &intent))
+            .await
+            .unwrap();
+        let body = response_json!(response, StatusCode::CREATED).await;
+        ids.push(body["id"].as_str().unwrap().parse::<RunId>().unwrap());
+    }
+    let [producer, unrelated, consumer] = ids.as_slice() else {
+        panic!("three runs were created");
+    };
+    for run_id in [producer, unrelated] {
+        seed_stage_artifact(
+            &state,
+            &run_id.to_string(),
+            "checkpoint_publish@1",
+            1,
+            "checkpoint.json",
+            b"verified-checkpoint",
+        )
+        .await;
+        seed_stage_artifact(
+            &state,
+            &run_id.to_string(),
+            "checkpoint_publish@1",
+            1,
+            "private.json",
+            b"not-in-the-allowlist",
+        )
+        .await;
+    }
+    let worker = issue_test_run_tools_worker_token(consumer);
+    let download = |run_id: &RunId, file: &str| {
+        format!(
+            "/runs/{run_id}/stages/checkpoint_publish@1/artifacts/download?filename={file}&retry=1"
+        )
+    };
+    let response = app
+        .clone()
+        .oneshot(bearer_request(
+            Method::GET,
+            &download(producer, "checkpoint.json"),
+            &worker,
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        response_bytes!(response, StatusCode::OK).await,
+        &b"verified-checkpoint"[..]
+    );
+
+    for (run_id, file) in [(producer, "private.json"), (unrelated, "checkpoint.json")] {
+        let response = app
+            .clone()
+            .oneshot(bearer_request(
+                Method::GET,
+                &download(run_id, file),
+                &worker,
+                Body::empty(),
+            ))
+            .await
+            .unwrap();
+        assert_status!(response, StatusCode::FORBIDDEN).await;
+    }
+    let response = app
+        .clone()
+        .oneshot(bearer_request(
+            Method::GET,
+            &format!("/runs/{producer}/artifacts"),
+            &worker,
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    let body = response_json!(response, StatusCode::OK).await;
+    assert_eq!(body["data"].as_array().unwrap().len(), 1);
+    assert_eq!(body["data"][0]["relative_path"], "checkpoint.json");
+
+    // Without a worker capability, target-side requests cannot borrow the
+    // consumer's policy. Account owners retain their pre-existing access.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(api(&download(producer, "checkpoint.json")))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_status!(response, StatusCode::UNAUTHORIZED).await;
+    let response = app
+        .oneshot(bearer_request(
+            Method::GET,
+            &download(unrelated, "private.json"),
+            &user,
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        response_bytes!(response, StatusCode::OK).await,
+        &b"not-in-the-allowlist"[..]
+    );
+}
+
+#[tokio::test]
 async fn run_artifacts_download_returns_not_found_for_unknown_run() {
     let state = test_app_state();
     let app = crate::test_support::build_test_router(Arc::clone(&state));

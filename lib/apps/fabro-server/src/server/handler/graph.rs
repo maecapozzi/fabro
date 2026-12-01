@@ -239,7 +239,7 @@ pub(crate) async fn render_graph_bytes(dot_source: &str) -> Response {
         // Tests run inside a libtest executable, not the `fabro` CLI binary.
         // Rendering in-process keeps the endpoint SVG contract independent of
         // which Cargo artifacts happened to be built first.
-        return render_graph_in_process(dot_source);
+        render_graph_in_process(dot_source)
     }
 
     #[cfg(not(test))]

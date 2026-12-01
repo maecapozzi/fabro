@@ -38,4 +38,8 @@ export interface RunArtifactEntry {
      * Artifact size in bytes.
      */
     'size': number;
+    /**
+     * Immutable SHA-256 digest when the artifact was collected by the run projection. Historical uploaded artifacts without a collected digest omit this field.
+     */
+    'sha256'?: string;
 }

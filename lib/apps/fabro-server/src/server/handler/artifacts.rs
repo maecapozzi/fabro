@@ -10,7 +10,8 @@ use axum::extract::rejection::BytesRejection;
 use axum::http::HeaderValue;
 use axum::routing;
 use fabro_store::{ArtifactStore, BlobStore, Error as StoreError};
-use fabro_types::{ARTIFACT_MAX_FILE_BYTES, ArtifactSource, RunProjection};
+use fabro_types::settings::run::ArtifactProducerSettings;
+use fabro_types::{ARTIFACT_MAX_FILE_BYTES, ArtifactSource, Principal, RunProjection};
 use fabro_util::error::collect_chain;
 use futures_util::SinkExt as _;
 use futures_util::io::AsyncWriteExt as _;
@@ -29,7 +30,7 @@ use super::super::{
     octet_stream_response, parse_blob_hash_path, parse_run_id_path, parse_stage_id_path, post,
     reject_if_archived, required_query_param, run_records, validate_relative_artifact_path,
 };
-use crate::principal_middleware::RequireWorkerRunSegment;
+use crate::principal_middleware::{RequireWorkerRunSegment, RequiredRunToolActor};
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -155,6 +156,60 @@ async fn read_run_blob(
     }
 }
 
+/// Worker run tools may read only the immutable artifact selectors that the
+/// consumer run persisted in its own exact producer policy. User principals
+/// retain the existing artifact API access.
+async fn authorize_artifact_read(
+    state: &AppState,
+    actor: &Principal,
+    producer: &RunProjection,
+    selector: Option<(&fabro_types::StageId, &str)>,
+) -> Result<Option<Vec<ArtifactProducerSettings>>, Response> {
+    let Principal::Worker {
+        run_id: consumer_run_id,
+    } = actor
+    else {
+        return Ok(None);
+    };
+    let consumer = state
+        .load_run_projection(consumer_run_id)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let Some(policy) = consumer.spec.settings.run.agent.artifact_tools.as_ref() else {
+        return Err(ApiError::forbidden().into_response());
+    };
+    let producers = policy
+        .allowed_producers
+        .iter()
+        .filter(|allowed| producer.spec.workflow_slug() == Some(allowed.workflow.as_str()))
+        .cloned()
+        .collect::<Vec<_>>();
+    if producers.is_empty()
+        || selector.is_some_and(|(stage_id, relative_path)| {
+            !artifact_is_allowed(&producers, producer, stage_id, relative_path)
+        })
+    {
+        return Err(ApiError::forbidden().into_response());
+    }
+    Ok(Some(producers))
+}
+
+fn artifact_is_allowed(
+    allowed_producers: &[ArtifactProducerSettings],
+    producer: &RunProjection,
+    stage_id: &fabro_types::StageId,
+    relative_path: &str,
+) -> bool {
+    allowed_producers.iter().any(|allowed| {
+        producer.spec.workflow_slug() == Some(allowed.workflow.as_str())
+            && allowed.relative_path == relative_path
+            && allowed
+                .stage_id
+                .as_deref()
+                .is_none_or(|allowed_stage_id| allowed_stage_id == stage_id.to_string())
+    })
+}
+
 /// Recorded capture sources and historical stage-keyed objects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArtifactBytes {
@@ -210,7 +265,7 @@ async fn run_artifacts(
 }
 
 async fn list_run_artifacts(
-    _auth: RequiredUser,
+    RequiredRunToolActor(actor): RequiredRunToolActor,
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Response {
@@ -222,11 +277,20 @@ async fn list_run_artifacts(
         Ok(projection) => projection,
         Err(error) => return error.into_response(),
     };
+    let allowed = match authorize_artifact_read(&state, &actor, &projection, None).await {
+        Ok(allowed) => allowed,
+        Err(response) => return response,
+    };
     match run_artifacts(state.as_ref(), &id, &projection).await {
         Ok(entries) => Json(RunArtifactListResponse {
             data: entries
                 .into_iter()
-                .map(|(entry, _)| run_artifact_entry_from(entry))
+                .filter(|(entry, _)| {
+                    allowed.as_ref().is_none_or(|producers| {
+                        artifact_is_allowed(producers, &projection, &entry.node, &entry.filename)
+                    })
+                })
+                .map(|(entry, source)| run_artifact_entry_from(entry, source))
                 .collect(),
         })
         .into_response(),
@@ -460,13 +524,17 @@ async fn download_run_artifacts(
     response
 }
 
-fn run_artifact_entry_from(entry: NodeArtifact) -> RunArtifactEntry {
+fn run_artifact_entry_from(entry: NodeArtifact, source: ArtifactBytes) -> RunArtifactEntry {
     RunArtifactEntry {
         stage_id:      entry.node.to_string(),
         node_slug:     entry.node.node_id().to_string(),
         retry:         entry.retry.cast_signed(),
         relative_path: entry.filename,
         size:          entry.size.cast_signed(),
+        sha256:        match source {
+            ArtifactBytes::Captured(source) => Some(source.hash().to_string()),
+            ArtifactBytes::Store => None,
+        },
     }
 }
 
@@ -515,7 +583,7 @@ async fn list_stage_artifacts(
 }
 
 async fn get_stage_artifact(
-    _auth: RequiredUser,
+    RequiredRunToolActor(actor): RequiredRunToolActor,
     State(state): State<Arc<AppState>>,
     Path((id, stage_id)): Path<(String, String)>,
     Query(params): Query<ArtifactFilenameParams>,
@@ -544,6 +612,16 @@ async fn get_stage_artifact(
         Ok(projection) => projection,
         Err(error) => return error.into_response(),
     };
+    if let Err(response) = authorize_artifact_read(
+        &state,
+        &actor,
+        &projection,
+        Some((&stage_id, relative_path.as_str())),
+    )
+    .await
+    {
+        return response;
+    }
     let key = ArtifactKey::new(stage_id.clone(), retry, relative_path);
     let bytes = projection
         .artifacts
@@ -579,6 +657,75 @@ mod tests {
     use fabro_types::{BlobHash, RunArtifact, StageId, test_support};
 
     use super::*;
+
+    #[test]
+    fn run_artifact_entries_expose_only_collected_digests() {
+        let entry = NodeArtifact {
+            node:     StageId::try_new("producer", 1).expect("valid stage"),
+            retry:    1,
+            filename: "checkpoint.json".to_string(),
+            size:     7,
+        };
+        let digest = BlobHash::new(b"payload").to_string();
+
+        assert_eq!(
+            run_artifact_entry_from(
+                entry.clone(),
+                ArtifactBytes::Captured(ArtifactSource::SqliteBlob(BlobHash::new(b"payload")))
+            )
+            .sha256,
+            Some(digest)
+        );
+        assert_eq!(
+            run_artifact_entry_from(entry, ArtifactBytes::Store).sha256,
+            None
+        );
+    }
+
+    #[test]
+    fn artifact_policy_requires_the_exact_workflow_stage_and_path() {
+        let stage = StageId::new("checkpoint_publish", 1);
+        let mut projection = RunProjection::new(
+            "producer".to_string(),
+            test_support::test_run_spec(),
+            chrono::Utc::now(),
+        );
+        projection.spec.settings.workflow.name = None;
+        projection.spec.workflow_slug = Some("pr-maintenance".to_string());
+        let policy = vec![ArtifactProducerSettings {
+            workflow:      "pr-maintenance".to_string(),
+            stage_id:      Some("checkpoint_publish@1".to_string()),
+            relative_path: ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+                .to_string(),
+        }];
+
+        assert!(artifact_is_allowed(
+            &policy,
+            &projection,
+            &stage,
+            ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+        ));
+        assert!(!artifact_is_allowed(
+            &policy,
+            &projection,
+            &stage,
+            "unrelated.json"
+        ));
+        assert!(!artifact_is_allowed(
+            &policy,
+            &projection,
+            &StageId::new("unrelated", 1),
+            ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+        ));
+        projection.spec.settings.workflow.name = Some("pr-maintenance".to_string());
+        projection.spec.workflow_slug = Some("unrelated".to_string());
+        assert!(!artifact_is_allowed(
+            &policy,
+            &projection,
+            &stage,
+            ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+        ));
+    }
 
     #[tokio::test]
     async fn artifact_mixed_sources_keep_precedence_and_zip_contents_without_fallback() {
