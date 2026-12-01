@@ -81,7 +81,11 @@ impl RuntimeSpec {
     pub fn runtime(&self, for_execution: bool) -> Runtime {
         let mut runtime = providers::standard_runtime(&self.sandbox).frontend(
             Fabro::new()
-                .with_settings_toml(self.settings_toml.clone())
+                .with_settings_toml(
+                    self.settings_toml
+                        .as_deref()
+                        .map(crate::check::engine_settings_toml),
+                )
                 .with_mcp_catalog_toml(self.mcp_catalog_toml.clone()),
         );
         if let Some(client) = &self.model_client {

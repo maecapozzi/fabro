@@ -171,6 +171,50 @@ impl FabroMcpServer {
     }
 
     #[tool(
+        name = "fabro_run_artifact_search",
+        description = "Find immutable artifacts from eligible Fabro producer runs by exact workflow identity, artifact path, and optional exact stage ID. Results are metadata only and ordered newest producer first."
+    )]
+    async fn fabro_run_artifact_search(
+        &self,
+        params: Parameters<run_tools::FabroRunArtifactSearchParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let params = match run_tools::ValidatedArtifactSearch::try_from(params.0) {
+            Ok(params) => params,
+            Err(err) => return Ok(error_result(&err)),
+        };
+        let backend = match self.backend().await {
+            Ok(backend) => backend,
+            Err(err) => return Ok(error_result(&err)),
+        };
+        match run_tools::run_artifact_search(backend, params).await {
+            Ok(result) => success_result(&result, run_tools::run_artifact_search_text(&result)),
+            Err(err) => Ok(error_result(&err)),
+        }
+    }
+
+    #[tool(
+        name = "fabro_run_artifact_get",
+        description = "Read one exact immutable Fabro artifact after verifying expected_sha256. External MCP returns bounded UTF-8 text only; binary artifacts are deliberately restricted to native workflow output_path."
+    )]
+    async fn fabro_run_artifact_get(
+        &self,
+        params: Parameters<run_tools::FabroRunArtifactGetParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let params = match run_tools::ValidatedArtifactGet::try_from(params.0) {
+            Ok(params) => params,
+            Err(err) => return Ok(error_result(&err)),
+        };
+        let backend = match self.backend().await {
+            Ok(backend) => backend,
+            Err(err) => return Ok(error_result(&err)),
+        };
+        match run_tools::get_run_artifact(backend, params, true).await {
+            Ok((result, _)) => success_result(&result, run_tools::run_artifact_get_text(&result)),
+            Err(err) => Ok(error_result(&err)),
+        }
+    }
+
+    #[tool(
         name = "fabro_run_get",
         description = "Read-only inspection of a Fabro run: returns its summary, projection, and pending questions without mutating state."
     )]

@@ -754,6 +754,14 @@ fn run_tool_services(worker: &PetriWorker<'_>) -> Option<FabroRunToolServices> {
         worker.worker_token,
         worker.client.clone_for_reuse(),
         worker.run_id,
+        worker
+            .run_state
+            .spec
+            .settings
+            .run
+            .agent
+            .artifact_tools
+            .clone(),
     );
     if services.is_some() {
         info!(run_id = %worker.run_id, "Fabro's run tools are registered on this Petri run");

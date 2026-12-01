@@ -16,6 +16,12 @@ descriptions do not include this native run context.
 
 ### Save native run queries to the workflow sandbox
 
+`fabro_run_artifact_search` searches immutable artifact metadata by exact registered workflow slug and artifact path, with an optional exact stage. Results include the stored SHA-256 and a query-bound pagination cursor. Searching does not download artifact content; archived successful producers remain eligible.
+
+`fabro_run_artifact_get` requires the exact run, stage, retry, path, and expected SHA-256. Native agents can supply `output_path` to save verified bytes beneath the sandbox workspace and receive a small receipt. It rejects traversal, symlinks, hard links, and existing destinations. Downloads are limited to 10 MiB; inline UTF-8 output is limited to 256 KiB. Binary or larger text artifacts require native `output_path`, which external MCP clients cannot use.
+
+Workflow agents must also have an explicit [artifact producer allowlist](/execution/run-configuration#runagentartifact_tools). The server enforces that policy for authenticated worker artifact reads, in addition to the native tool checks.
+
 Native workflow agents can add `output_path` to `fabro_run_search` or
 `fabro_run_events` to save a versioned JSON envelope in a new file beneath the
 current sandbox workspace. Its `response` field is the exact native JSON

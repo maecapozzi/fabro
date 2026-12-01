@@ -212,6 +212,52 @@ async fn an_unknown_workflow_key_is_refused_and_named_in_workflow_toml() {
     assert_eq!(error.file, "workflow.toml");
 }
 
+#[test]
+fn artifact_authorization_is_host_owned_without_hiding_unknown_engine_keys() {
+    let source = r#"
+_version = 1
+[run.agent]
+fabro_tools = true
+[[run.agent.artifact_tools.allowed_producers]]
+workflow = "pr-maintenance"
+relative_path = "checkpoint.json"
+stage_id = "checkpoint_publish@1"
+"#;
+    let request = request(
+        bundle(&[
+            ("workflow.fabro", COMMAND_WORKFLOW),
+            ("workflow.toml", source),
+        ]),
+        RuntimeSpec::default(),
+    );
+    check::check(&request).expect("host artifact policy does not reach the engine parser");
+    assert_eq!(request.bundle.files["workflow.toml"], source);
+
+    let mut invalid = request.clone();
+    invalid.bundle.files.insert(
+        "workflow.toml".into(),
+        source.replace(
+            "fabro_tools = true",
+            "fabro_tools = true\nunknown_agent_key = true",
+        ),
+    );
+    assert!(matches!(
+        check::check(&invalid),
+        Err(CheckError::Rejected(_))
+    ));
+    invalid.bundle.files.insert(
+        "workflow.toml".into(),
+        source.replace(
+            "relative_path = \"checkpoint.json\"",
+            "misspelled_path = \"checkpoint.json\"",
+        ),
+    );
+    assert!(matches!(
+        check::check(&invalid),
+        Err(CheckError::Rejected(_))
+    ));
+}
+
 #[tokio::test]
 async fn the_project_settings_are_read_from_the_map() {
     let workflow = UNKNOWN_MODEL_WORKFLOW.replace(", model=\"no-such-model-9000\"", "");

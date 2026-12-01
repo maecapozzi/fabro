@@ -570,6 +570,21 @@ One workflow-agent exception is intentional: `fabro_run_create` always creates [
 
 This setting is independent of `[run.agent.mcps]`, which configures external MCP servers available to the agent.
 
+### `[run.agent.artifact_tools]`
+
+Native artifact search and retrieval require an explicit producer allowlist in addition to `fabro_tools = true`:
+
+```toml
+[[run.agent.artifact_tools.allowed_producers]]
+workflow = "pr-maintenance"
+stage_id = "checkpoint_publish@1"
+relative_path = ".fabro-pr-maintenance-evidence/maintenance-history-checkpoint.json"
+```
+
+`workflow` is the exact registered workflow **slug**, not its optional display name or graph name. `relative_path` is an exact artifact path. Omit `stage_id` only to permit that path from every stage of the selected workflow. Entries do not support glob or prefix matching. An absent or empty allowlist grants no artifact access. The policy does not change access to existing run-management tools.
+
+The native dispatcher and authenticated worker artifact API both check the actual selected producer and artifact. No server credential is copied into the workflow sandbox. User-authenticated MCP clients retain their existing account access.
+
 ### `[run.agent.mcps]`
 
 Configure [MCP servers](/agents/mcp) available to agent stages during the workflow run. Each server is a named TOML table under `[run.agent.mcps]`. All three transport types are supported: `stdio`, `http`, and `sandbox`.

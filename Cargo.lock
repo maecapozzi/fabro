@@ -2568,6 +2568,8 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
+ "toml 0.8.23",
+ "toml_edit",
  "tracing",
 ]
 
@@ -2834,11 +2836,13 @@ dependencies = [
  "fabro-util",
  "fabro-workflow-version",
  "futures",
+ "hex",
  "httpmock",
  "jsonschema",
  "schemars 1.2.1",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "strum 0.28.0",
  "tempfile",
  "tokio",

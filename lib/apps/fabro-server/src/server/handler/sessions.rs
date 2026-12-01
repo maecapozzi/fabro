@@ -760,6 +760,7 @@ async fn build_agent(
     let services = FabroRunToolServices {
         backend:        Arc::new(backend),
         current_run_id: run_id,
+        artifact_tools: None,
     };
     let run_tools = register_named_fabro_run_tools(&services, ASK_FABRO_RUN_TOOL_NAMES);
     let selector = format!("{provider_id}/{model}");
