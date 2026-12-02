@@ -9,6 +9,7 @@ use super::{ApiError, AppState, IntoResponse, Json, Response, StatusCode, demo};
 
 mod artifacts;
 pub(in crate::server) mod automations;
+mod codex;
 mod completions;
 mod environments;
 pub(in crate::server) mod events;
@@ -227,5 +228,6 @@ pub(super) fn real_routes() -> Router<Arc<AppState>> {
         .merge(workflow_versions::routes())
         .merge(sessions::routes())
         .merge(system::routes())
+        .merge(codex::routes())
         .merge(completions::routes())
 }

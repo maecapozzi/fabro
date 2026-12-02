@@ -5530,6 +5530,39 @@ paths:
               schema:
                 $ref: "#/components/schemas/SystemIntegrationsResponse"
 
+  /api/v1/integrations/codex/blocked:
+    get:
+      operationId: listCodexBlockedThreads
+      tags: [System]
+      summary: Reconcile blocked local Codex chats
+      description: >-
+        Reads current-account persisted Codex Desktop thread metadata and the
+        latest full turn from the local Codex app-server. Transcript text is
+        inspected only in memory and is never returned or persisted by Fabro.
+        This opt-in endpoint is available only to local dev-token users.
+      responses:
+        "200":
+          description: Current blocked-thread projection or a fail-closed availability reason
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodexBlockedThreadsResponse"
+    post:
+      operationId: reconcileCodexBlockedThreads
+      tags: [System]
+      summary: Trigger Codex blocked-chat reconciliation
+      description: >-
+        Performs the same read-only reconciliation as GET. Intended for local,
+        authenticated Codex Stop and UserPromptSubmit hooks; it never approves,
+        denies, or otherwise acts on a Codex request.
+      responses:
+        "200":
+          description: Current blocked-thread projection or a fail-closed availability reason
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodexBlockedThreadsResponse"
+
   /api/v1/system/df:
     get:
       operationId: getSystemDiskUsage
@@ -16534,6 +16567,57 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SystemIntegrationStatus"
+
+    CodexBlockedThreadsResponse:
+      description: >-
+        Privacy-minimized projection of local Codex chats that explicitly ask
+        the operator to reply.
+      type: object
+      additionalProperties: false
+      required: [available, unavailable_reason, data]
+      properties:
+        available:
+          type: boolean
+        unavailable_reason:
+          type: ["string", "null"]
+          enum:
+            - disabled
+            - local_auth_required
+            - app_server_unavailable
+            - null
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/CodexBlockedThread"
+
+    CodexBlockedThread:
+      description: One deduplicated Codex thread shown in the Runs board Blocked column.
+      type: object
+      additionalProperties: false
+      required: [thread_id, title, source, reasons, open_url]
+      properties:
+        thread_id:
+          type: string
+        title:
+          type: string
+          description: Persisted Codex Desktop chat title, never transcript preview text.
+        source:
+          type: string
+          enum: [Codex]
+        reasons:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/CodexBlockedReason"
+        open_url:
+          type: ["string", "null"]
+          description: Codex Desktop deep link when supported by the local host.
+
+    CodexBlockedReason:
+      description: Display-only reason that a Codex chat needs operator attention.
+      type: string
+      enum: [reply_requested]
 
     SystemIntegrationStatus:
       description: Runtime status for one server integration.

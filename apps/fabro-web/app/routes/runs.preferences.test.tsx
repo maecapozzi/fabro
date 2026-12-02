@@ -104,6 +104,7 @@ const BOARD_REFRESH_EVENTS = new Set([
 ]);
 
 mock.module("../lib/queries", () => ({
+  useCodexBlockedThreads: () => ({ data: undefined }),
   useAllRuns: (...args: unknown[]) => {
     queryCalls.push({ hook: "useAllRuns", args });
     return { data: allRuns, isLoading: false };

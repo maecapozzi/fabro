@@ -47,6 +47,10 @@ export interface RunItem {
   lastEventAt?: string;
   size?: RunSize;
   totalUsdMicros?: number;
+  source?: string;
+  externalUrl?: string;
+  blockedReasons?: string[];
+  external?: boolean;
 }
 
 export const columnStatuses = [

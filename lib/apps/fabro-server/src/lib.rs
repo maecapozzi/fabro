@@ -16,6 +16,7 @@ pub mod auth;
 mod automation_materializer;
 mod canonical_host;
 mod canonical_origin;
+mod codex;
 pub mod csp;
 #[allow(
     clippy::wildcard_imports,
