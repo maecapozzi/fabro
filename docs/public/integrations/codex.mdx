@@ -1,0 +1,121 @@
+---
+title: "Codex Desktop Runs board cards"
+description: "Show local Codex chats that explicitly need a reply in Fabro's Blocked column"
+---
+
+Fabro can add privacy-minimized Codex Desktop cards to the existing Runs board.
+The integration is local, read-only, and opt-in. A card contains only the
+persisted chat title, thread identifier, source (`Codex`), display reason, and
+an optional `codex://thread/...` link. Fabro does not return, log, or persist
+transcript text.
+
+## Compatibility and scope
+
+This integration is implemented in this upstream checkout. It is **not present
+in the currently active Fabro `0.421.0-nightly.0` (`7eb38cb`) installation**.
+Build and activate this checkout separately to verify it; do not replace or
+restart an active installation as part of development.
+
+The implementation uses the bundled `codex app-server --listen stdio://`
+interface with `experimentalApi=true`. It requests account-scoped,
+non-archived threads and each thread's latest full persisted turn. A separate
+read-only app-server process reports Desktop's live state as `notLoaded`, so
+Fabro does not interpret that state as idle, blocked, or waiting. Cards reflect
+persisted replies only.
+
+Native Codex approval cards are intentionally unavailable in this version.
+The target-host app-server approval payload and handled/denied/withdrawn
+lifecycle have not been observed completely enough to implement them safely.
+Fabro never approves or denies a Codex request.
+
+## Activate locally
+
+Prerequisites:
+
+- Fabro and Codex Desktop run as the same OS user.
+- The Fabro server uses local `dev-token` authentication. GitHub-authenticated
+  shared servers fail closed so one OS user's Codex account cannot be exposed
+  to another Fabro user.
+- The Codex app-server binary is on `PATH`, or
+  `FABRO_CODEX_BIN` points to the binary bundled with Codex Desktop.
+
+Set these in the environment used to start the separate verification server:
+
+```bash
+export FABRO_CODEX_INTEGRATION=1
+export FABRO_CODEX_BIN=/path/to/Codex.app/Contents/Resources/codex
+```
+
+On macOS, supported `codex://thread/...` links are enabled by default. Set
+`FABRO_CODEX_DEEP_LINKS=0` to suppress them, or set it to `1` on another host
+where the installed Codex Desktop release has registered that scheme.
+
+Fabro starts the binary without a shell and clears its inherited environment.
+Only OS paths, locale settings, and Codex/XDG home locations are passed.
+Fabro server credentials, API keys, and other secrets are not inherited.
+
+Opening the Runs board performs an initial reconciliation, so outstanding
+persisted requests and changes made while Fabro was closed are included. The
+board refreshes the local projection every ten seconds.
+
+## Configure Codex hooks
+
+Use Codex's documented `Stop` and `UserPromptSubmit` hooks to POST to:
+
+```text
+http://127.0.0.1:32276/api/v1/integrations/codex/blocked
+```
+
+Point both hook events at a host-owned script with mode `0700`. The script
+should read the local Fabro dev token from
+`<server.storage.root>/server.dev-token` at invocation time and send it as a
+Bearer header. Do not copy the token into Codex configuration, a repository,
+or a command-line argument. For example, using curl's stdin configuration:
+
+```bash
+#!/usr/bin/env bash
+set -eu
+token=$(tr -d '\r\n' < "/absolute/fabro/storage/server.dev-token")
+printf 'header = "Authorization: Bearer %s"\n' "$token" |
+  curl --config - --fail --silent --show-error \
+    --request POST \
+    "http://127.0.0.1:32276/api/v1/integrations/codex/blocked" \
+    >/dev/null
+```
+
+Use the hook configuration syntax supported by the installed Codex release to
+invoke that script for both event names. Hook reconciliation is an optimization
+for prompt updates; startup reconciliation and polling remain the source of
+truth after downtime.
+
+## Classification limitations
+
+Fabro shows a persisted final agent reply only when conservative English phrase
+evidence explicitly asks the operator to respond, for example “please reply,”
+“let me know,” “could you confirm,” or “I need your input.” It does not mark
+every final reply, idle chat, or question as blocked.
+
+This heuristic deliberately prefers false negatives. It can miss indirect
+requests, unsupported languages, or wording outside the recognized phrases.
+It can also misread quoted phrasing because app-server final replies are plain
+text rather than a semantic “awaiting operator” state. A newer persisted user
+message clears the reply reason. Missing titles, malformed responses,
+inaccessible account data, unavailable binaries, and unsupported deep links
+fail closed without using transcript previews as fallback titles.
+
+## Verify safely
+
+1. Use a sanitized Codex chat title and final reply such as “Please reply with
+   option A or B.”
+2. Open the Runs board and confirm one card appears in **Blocked** with source
+   **Codex**, the persisted title, and **Open in Codex** when deep links are
+   enabled.
+3. Submit a newer reply in Codex and confirm the card clears after the hook or
+   the next poll.
+4. Stop the verification Fabro server, create another sanitized outstanding
+   request, start the server again, and confirm startup/board reconciliation
+   finds it.
+5. Confirm ordinary Fabro run cards and their existing actions are unchanged.
+
+Never use a private production transcript for screenshots or test artifacts.
+Use sanitized fixtures and titles only.

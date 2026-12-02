@@ -37,7 +37,14 @@ import {
 import { RunsListView } from "../components/runs-list/runs-list-view";
 import { mutateRunListCaches } from "../lib/board-cache";
 import { shouldRefreshBoardForEvent, useBoardEvents } from "../lib/board-events";
-import { useAllRuns, useAuthConfig, useRunsPage, useSystemInfo } from "../lib/queries";
+import {
+  type CodexBlockedThread,
+  useAllRuns,
+  useAuthConfig,
+  useCodexBlockedThreads,
+  useRunsPage,
+  useSystemInfo,
+} from "../lib/queries";
 import { approveRun, archiveRuns, canArchive, mapError } from "../lib/run-actions";
 import { plural } from "../lib/plural";
 import { useToast } from "../components/toast";
@@ -114,6 +121,7 @@ function buildSkeletonColumns(includeArchived: boolean): Column[] {
 export function buildBoardColumns(
   response: BoardRunsResponse,
   includeArchived: boolean,
+  codexThreads: CodexBlockedThread[] = [],
 ): Column[] {
   const columnIds = visibleBoardColumnIds(includeArchived);
   const grouped = new Map<BoardColumn, RunItem[]>();
@@ -124,6 +132,31 @@ export function buildBoardColumns(
     const column = columnForRun(apiRun);
     if (column != null && grouped.has(column)) {
       grouped.get(column)?.push(mapRunListItem(apiRun));
+    }
+  }
+  const blocked = grouped.get("blocked");
+  if (blocked != null) {
+    const seen = new Set<string>();
+    for (const thread of codexThreads) {
+      if (seen.has(thread.thread_id)) continue;
+      seen.add(thread.thread_id);
+      blocked.push({
+        id: `codex:${thread.thread_id}`,
+        repo: thread.source,
+        title: thread.title,
+        workflow: "Codex",
+        column: "blocked",
+        lifecycleStatusLabel: "Waiting for reply",
+        question: "Waiting for your reply",
+        createdBy: {
+          kind: "system",
+          system_kind: "engine",
+        },
+        source: thread.source,
+        externalUrl: thread.open_url ?? undefined,
+        blockedReasons: thread.reasons,
+        external: true,
+      });
     }
   }
 
@@ -303,7 +336,7 @@ export const handle = {
   fullHeight: true,
 };
 
-function PrCard({
+export function PrCard({
   pr,
   iconColor,
   actions,
@@ -313,13 +346,18 @@ function PrCard({
   actions?: string[];
 }) {
   const lifecycleLabel = boardLifecycleStatusLabel(pr);
+  const cardActions = pr.external ? [] : actions;
 
   return (
     <div className="group rounded-md border border-line bg-panel p-4 transition-all duration-200 hover:border-line-strong hover:shadow-lg hover:shadow-black/20">
       <div className="mb-2 flex items-center gap-1.5">
-        <Link to={`/runs/${pr.id}`} className="font-mono text-xs font-medium text-teal-500">
-          {pr.repo}
-        </Link>
+        {pr.external ? (
+          <span className="font-mono text-xs font-medium text-teal-500">{pr.source}</span>
+        ) : (
+          <Link to={`/runs/${pr.id}`} className="font-mono text-xs font-medium text-teal-500">
+            {pr.repo}
+          </Link>
+        )}
         {lifecycleLabel != null && (
           <span className="rounded-full border border-line px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-wide text-fg-muted">
             {lifecycleLabel}
@@ -335,9 +373,13 @@ function PrCard({
         )}
       </div>
 
-      <Link to={`/runs/${pr.id}`} className="block">
+      {pr.external ? (
         <p className="text-sm leading-snug text-fg-2">{pr.title}</p>
-      </Link>
+      ) : (
+        <Link to={`/runs/${pr.id}`} className="block">
+          <p className="text-sm leading-snug text-fg-2">{pr.title}</p>
+        </Link>
+      )}
 
       {pr.checks != null && <ChecksStatus checks={pr.checks} />}
 
@@ -345,7 +387,16 @@ function PrCard({
         <p className="mt-3 truncate text-xs italic text-amber/70">{pr.question}</p>
       )}
 
-      <PrCardFooter pr={pr} actions={actions} />
+      {pr.externalUrl != null && (
+        <a
+          href={pr.externalUrl}
+          className="mt-3 inline-flex rounded-md border border-amber/20 px-2.5 py-1 font-mono text-[11px] font-medium text-amber transition-colors hover:border-amber/50 hover:text-fg"
+        >
+          Open in Codex
+        </a>
+      )}
+
+      <PrCardFooter pr={pr} actions={cardActions} />
 
       {pr.pendingApproval && (
         <div className="mt-3 flex items-center gap-1.5">
@@ -760,6 +811,7 @@ export default function Runs() {
   } = useRunsWorkspacePreferences();
 
   const boardRuns = useAllRuns({ includeArchived }, view === "columns");
+  const codexBlocked = useCodexBlockedThreads(view === "columns");
   const listRunsPage = useRunsPage(
     {
       includeArchived,
@@ -779,9 +831,13 @@ export default function Runs() {
   const initialColumns = useMemo(
     () =>
       boardRuns.data
-        ? buildBoardColumns(boardRuns.data, includeArchived)
+        ? buildBoardColumns(
+            boardRuns.data,
+            includeArchived,
+            codexBlocked.data?.available ? codexBlocked.data.data : [],
+          )
         : buildSkeletonColumns(includeArchived),
-    [boardRuns.data, includeArchived],
+    [boardRuns.data, codexBlocked.data, includeArchived],
   );
   const hasGitHubAuth = authConfig.data?.methods.includes("github") === true;
   const serverUrl = systemInfo.data?.server_url;

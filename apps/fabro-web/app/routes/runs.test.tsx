@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import TestRenderer, { act } from "react-test-renderer";
+import { MemoryRouter } from "react-router";
 import type { BoardColumn, Run } from "@qltysh/fabro-api-client";
 
 import {
@@ -10,6 +12,7 @@ import {
   RUNS_PREFERENCES_STORAGE_KEY,
   runsQuickStartCommands,
   shouldRefreshBoardForEvent,
+  PrCard,
 } from "./runs";
 import { summarizeBatchLifecycleAction } from "../components/runs-list/batch-lifecycle";
 import { mapRunListItem } from "../data/runs";
@@ -84,6 +87,79 @@ describe("runs route board mapping", () => {
     expect(columns.find((column) => column.id === "running")?.items.map((item) => item.id)).toContain("paused-run");
     expect(columns.find((column) => column.id === "blocked")?.items.map((item) => item.id)).toContain("blocked-run");
     expect(columns.find((column) => column.id === "blocked")?.items[0]?.question).toBe("Older unresolved question?");
+  });
+
+  test("adds one deduplicated Codex card without changing regular Fabro cards", () => {
+    const columns = buildBoardColumns(
+      { data: [boardRun("blocked-run", "blocked", "Sanitized Fabro question?")] },
+      false,
+      [
+        {
+          thread_id: "thread-sanitized",
+          title: "Choose a release window",
+          source: "Codex",
+          reasons: ["reply_requested"],
+          open_url: "codex://thread/thread-sanitized",
+        },
+        {
+          thread_id: "thread-sanitized",
+          title: "Duplicate observation",
+          source: "Codex",
+          reasons: ["reply_requested"],
+          open_url: null,
+        },
+      ],
+    );
+
+    const blocked = columns.find((column) => column.id === "blocked")?.items ?? [];
+    expect(blocked.map((item) => item.id)).toEqual([
+      "blocked-run",
+      "codex:thread-sanitized",
+    ]);
+    expect(blocked[0]?.question).toBe("Sanitized Fabro question?");
+    expect(blocked[1]).toMatchObject({
+      title: "Choose a release window",
+      source: "Codex",
+      externalUrl: "codex://thread/thread-sanitized",
+      blockedReasons: ["reply_requested"],
+    });
+  });
+
+  test("renders Codex source, real title, deep link, and unsupported-link fallback", () => {
+    const item = buildBoardColumns(
+      { data: [] },
+      false,
+      [{
+        thread_id: "thread-sanitized",
+        title: "Choose a release window",
+        source: "Codex",
+        reasons: ["reply_requested"],
+        open_url: "codex://thread/thread-sanitized",
+      }],
+    ).find((column) => column.id === "blocked")!.items[0]!;
+    let renderer: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(
+        <MemoryRouter>
+          <PrCard pr={item} iconColor="text-amber" actions={["Answer Question"]} />
+        </MemoryRouter>,
+      );
+    });
+    const rendered = JSON.stringify(renderer!.toJSON());
+    expect(rendered).toContain("Codex");
+    expect(rendered).toContain("Choose a release window");
+    expect(renderer!.root.findByType("a").props.href).toBe(
+      "codex://thread/thread-sanitized",
+    );
+    expect(rendered).not.toContain("Answer Question");
+
+    const withoutLink = { ...item, externalUrl: undefined };
+    act(() => renderer!.update(
+      <MemoryRouter>
+        <PrCard pr={withoutLink} iconColor="text-amber" actions={[]} />
+      </MemoryRouter>,
+    ));
+    expect(renderer!.root.findAllByType("a")).toHaveLength(0);
   });
 
   test("renders an archived column when includeArchived is true", () => {

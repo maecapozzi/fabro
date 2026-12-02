@@ -9,6 +9,8 @@ import type {
   AutomationListResponse,
   BoardColumn,
   CommandLogResponse,
+  CodexBlockedThread,
+  CodexBlockedThreadsResponse,
   Environment,
   EnvironmentListResponse,
   ListRunsDirectionEnum,
@@ -94,6 +96,8 @@ export interface RunsPageOptions extends RunsListFilters {
   parentId?: string;
 }
 
+export type { CodexBlockedThread };
+
 export function useAuthConfig() {
   return useSWR<AuthConfigResponse>(
     queryKeys.auth.config(),
@@ -158,6 +162,17 @@ export function useAllRuns(filters: RunsListFilters = {}, enabled = true) {
           ),
         ),
       ),
+  );
+}
+
+export function useCodexBlockedThreads(enabled = true) {
+  return useSWR<CodexBlockedThreadsResponse>(
+    enabled ? queryKeys.integrations.codexBlocked() : null,
+    () => apiData(() => systemApi.listCodexBlockedThreads()),
+    {
+      refreshInterval: 10_000,
+      shouldRetryOnError: false,
+    },
   );
 }
 

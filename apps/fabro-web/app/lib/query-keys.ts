@@ -36,6 +36,9 @@ export const queryKeys = {
     resources: () => ["system", "resources"] as const,
     attachUrl: () => "/api/v1/attach",
   },
+  integrations: {
+    codexBlocked: () => ["integrations", "codex", "blocked"] as const,
+  },
   runs: {
     all: (filters: object = {}) =>
       ["runs", "all", filters] as const,

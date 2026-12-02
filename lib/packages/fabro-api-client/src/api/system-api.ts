@@ -22,6 +22,8 @@ import { DUMMY_BASE_URL, assertParamExists, setApiKeyToObject, setBasicAuthToObj
 // @ts-ignore
 import { BASE_PATH, COLLECTION_FORMATS, type RequestArgs, BaseAPI, RequiredError, operationServerMap } from '../base';
 // @ts-ignore
+import type { CodexBlockedThreadsResponse } from '../models';
+// @ts-ignore
 import type { DiskUsageResponse } from '../models';
 // @ts-ignore
 import type { ErrorResponse } from '../models';
@@ -269,6 +271,42 @@ export const SystemApiAxiosParamCreator = function (configuration?: Configuratio
             };
         },
         /**
+         * Reads current-account persisted Codex Desktop thread metadata and the latest full turn from the local Codex app-server. Transcript text is inspected only in memory and is never returned or persisted by Fabro. This opt-in endpoint is available only to local dev-token users.
+         * @summary Reconcile blocked local Codex chats
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        listCodexBlockedThreads: async (options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            const localVarPath = `/api/v1/integrations/codex/blocked`;
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'GET', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+            // authentication SessionCookie required
+
+            // authentication BearerAuth required
+            // http bearer authentication required
+            await setBearerAuthToObject(localVarHeaderParameter, configuration)
+
+            localVarHeaderParameter['Accept'] = 'application/json';
+
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+        /**
          * Deletes completed runs matching the provided filters, or previews the deletion set when dry-run is enabled.
          * @summary Prune Runs
          * @param {PruneRunsRequest} pruneRunsRequest
@@ -303,6 +341,42 @@ export const SystemApiAxiosParamCreator = function (configuration?: Configuratio
             let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
             localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
             localVarRequestOptions.data = serializeDataIfNeeded(pruneRunsRequest, localVarRequestOptions, configuration)
+
+            return {
+                url: toPathString(localVarUrlObj),
+                options: localVarRequestOptions,
+            };
+        },
+        /**
+         * Performs the same read-only reconciliation as GET. Intended for local, authenticated Codex Stop and UserPromptSubmit hooks; it never approves, denies, or otherwise acts on a Codex request.
+         * @summary Trigger Codex blocked-chat reconciliation
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        reconcileCodexBlockedThreads: async (options: RawAxiosRequestConfig = {}): Promise<RequestArgs> => {
+            const localVarPath = `/api/v1/integrations/codex/blocked`;
+            // use dummy base URL string because the URL constructor only accepts absolute URLs.
+            const localVarUrlObj = new URL(localVarPath, DUMMY_BASE_URL);
+            let baseOptions;
+            if (configuration) {
+                baseOptions = configuration.baseOptions;
+            }
+
+            const localVarRequestOptions = { method: 'POST', ...baseOptions, ...options};
+            const localVarHeaderParameter = {} as any;
+            const localVarQueryParameter = {} as any;
+
+            // authentication SessionCookie required
+
+            // authentication BearerAuth required
+            // http bearer authentication required
+            await setBearerAuthToObject(localVarHeaderParameter, configuration)
+
+            localVarHeaderParameter['Accept'] = 'application/json';
+
+            setSearchParams(localVarUrlObj, localVarQueryParameter);
+            let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
+            localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
 
             return {
                 url: toPathString(localVarUrlObj),
@@ -393,6 +467,18 @@ export const SystemApiFp = function(configuration?: Configuration) {
             return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
         },
         /**
+         * Reads current-account persisted Codex Desktop thread metadata and the latest full turn from the local Codex app-server. Transcript text is inspected only in memory and is never returned or persisted by Fabro. This opt-in endpoint is available only to local dev-token users.
+         * @summary Reconcile blocked local Codex chats
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async listCodexBlockedThreads(options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<CodexBlockedThreadsResponse>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.listCodexBlockedThreads(options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['SystemApi.listCodexBlockedThreads']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
          * Deletes completed runs matching the provided filters, or previews the deletion set when dry-run is enabled.
          * @summary Prune Runs
          * @param {PruneRunsRequest} pruneRunsRequest
@@ -403,6 +489,18 @@ export const SystemApiFp = function(configuration?: Configuration) {
             const localVarAxiosArgs = await localVarAxiosParamCreator.pruneRuns(pruneRunsRequest, options);
             const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
             const localVarOperationServerBasePath = operationServerMap['SystemApi.pruneRuns']?.[localVarOperationServerIndex]?.url;
+            return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
+        },
+        /**
+         * Performs the same read-only reconciliation as GET. Intended for local, authenticated Codex Stop and UserPromptSubmit hooks; it never approves, denies, or otherwise acts on a Codex request.
+         * @summary Trigger Codex blocked-chat reconciliation
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        async reconcileCodexBlockedThreads(options?: RawAxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => AxiosPromise<CodexBlockedThreadsResponse>> {
+            const localVarAxiosArgs = await localVarAxiosParamCreator.reconcileCodexBlockedThreads(options);
+            const localVarOperationServerIndex = configuration?.serverIndex ?? 0;
+            const localVarOperationServerBasePath = operationServerMap['SystemApi.reconcileCodexBlockedThreads']?.[localVarOperationServerIndex]?.url;
             return (axios, basePath) => createRequestFunction(localVarAxiosArgs, globalAxios, BASE_PATH, configuration)(axios, localVarOperationServerBasePath || basePath);
         },
     }
@@ -471,6 +569,15 @@ export const SystemApiFactory = function (configuration?: Configuration, basePat
             return localVarFp.getSystemResources(options).then((request) => request(axios, basePath));
         },
         /**
+         * Reads current-account persisted Codex Desktop thread metadata and the latest full turn from the local Codex app-server. Transcript text is inspected only in memory and is never returned or persisted by Fabro. This opt-in endpoint is available only to local dev-token users.
+         * @summary Reconcile blocked local Codex chats
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        listCodexBlockedThreads(options?: RawAxiosRequestConfig): AxiosPromise<CodexBlockedThreadsResponse> {
+            return localVarFp.listCodexBlockedThreads(options).then((request) => request(axios, basePath));
+        },
+        /**
          * Deletes completed runs matching the provided filters, or previews the deletion set when dry-run is enabled.
          * @summary Prune Runs
          * @param {PruneRunsRequest} pruneRunsRequest
@@ -479,6 +586,15 @@ export const SystemApiFactory = function (configuration?: Configuration, basePat
          */
         pruneRuns(pruneRunsRequest: PruneRunsRequest, options?: RawAxiosRequestConfig): AxiosPromise<PruneRunsResponse> {
             return localVarFp.pruneRuns(pruneRunsRequest, options).then((request) => request(axios, basePath));
+        },
+        /**
+         * Performs the same read-only reconciliation as GET. Intended for local, authenticated Codex Stop and UserPromptSubmit hooks; it never approves, denies, or otherwise acts on a Codex request.
+         * @summary Trigger Codex blocked-chat reconciliation
+         * @param {*} [options] Override http request option.
+         * @throws {RequiredError}
+         */
+        reconcileCodexBlockedThreads(options?: RawAxiosRequestConfig): AxiosPromise<CodexBlockedThreadsResponse> {
+            return localVarFp.reconcileCodexBlockedThreads(options).then((request) => request(axios, basePath));
         },
     };
 };
@@ -550,6 +666,16 @@ export class SystemApi extends BaseAPI {
     }
 
     /**
+     * Reads current-account persisted Codex Desktop thread metadata and the latest full turn from the local Codex app-server. Transcript text is inspected only in memory and is never returned or persisted by Fabro. This opt-in endpoint is available only to local dev-token users.
+     * @summary Reconcile blocked local Codex chats
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     */
+    public listCodexBlockedThreads(options?: RawAxiosRequestConfig) {
+        return SystemApiFp(this.configuration).listCodexBlockedThreads(options).then((request) => request(this.axios, this.basePath));
+    }
+
+    /**
      * Deletes completed runs matching the provided filters, or previews the deletion set when dry-run is enabled.
      * @summary Prune Runs
      * @param {PruneRunsRequest} pruneRunsRequest
@@ -558,5 +684,15 @@ export class SystemApi extends BaseAPI {
      */
     public pruneRuns(pruneRunsRequest: PruneRunsRequest, options?: RawAxiosRequestConfig) {
         return SystemApiFp(this.configuration).pruneRuns(pruneRunsRequest, options).then((request) => request(this.axios, this.basePath));
+    }
+
+    /**
+     * Performs the same read-only reconciliation as GET. Intended for local, authenticated Codex Stop and UserPromptSubmit hooks; it never approves, denies, or otherwise acts on a Codex request.
+     * @summary Trigger Codex blocked-chat reconciliation
+     * @param {*} [options] Override http request option.
+     * @throws {RequiredError}
+     */
+    public reconcileCodexBlockedThreads(options?: RawAxiosRequestConfig) {
+        return SystemApiFp(this.configuration).reconcileCodexBlockedThreads(options).then((request) => request(this.axios, this.basePath));
     }
 }

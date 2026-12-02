@@ -89,6 +89,9 @@ models/check-run.ts
 models/checkpoint-record.ts
 models/close-run-pull-request-response.ts
 models/code-location.ts
+models/codex-blocked-reason.ts
+models/codex-blocked-thread.ts
+models/codex-blocked-threads-response.ts
 models/command-log-response.ts
 models/command-termination.ts
 models/compaction-reason.ts
