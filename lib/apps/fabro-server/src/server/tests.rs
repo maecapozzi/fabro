@@ -6371,7 +6371,18 @@ async fn codex_blocked_projection_requires_user_auth_and_local_identity() {
 
 #[tokio::test]
 async fn codex_blocked_projection_is_opt_in_for_local_dev_token_users() {
-    let app = build_router(test_app_state(), dev_token_auth_mode());
+    let app = build_router(
+        jwt_auth_state(),
+        AuthMode::Enabled(ConfiguredAuth {
+            methods:    vec![ServerAuthMethod::DevToken],
+            dev_token:  Some(TEST_DEV_TOKEN.to_string()),
+            jwt_key:    Some(
+                auth::derive_jwt_key(TEST_SESSION_SECRET.as_bytes())
+                    .expect("test JWT key should derive"),
+            ),
+            jwt_issuer: Some(TEST_JWT_ISSUER.to_string()),
+        }),
+    );
     let response = app
         .oneshot(bearer_request(
             Method::GET,
