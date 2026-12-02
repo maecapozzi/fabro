@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use axum::http::{HeaderValue, header};
 use axum::routing::get;
 
 use super::super::{AppState, IntoResponse, Json, Response, Router, State, StatusCode};
@@ -32,5 +33,10 @@ async fn reconcile(
         )
             .into_response();
     }
-    (StatusCode::OK, Json(codex::reconcile(&settings).await)).into_response()
+    let mut response = Json(codex::reconcile(&settings).await).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    response
 }

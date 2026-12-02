@@ -99,7 +99,7 @@ describe("runs route board mapping", () => {
           title: "Choose a release window",
           source: "Codex",
           reasons: ["reply_requested"],
-          open_url: "codex://thread/thread-sanitized",
+          open_url: "codex://threads/thread-sanitized",
         },
         {
           thread_id: "thread-sanitized",
@@ -120,7 +120,7 @@ describe("runs route board mapping", () => {
     expect(blocked[1]).toMatchObject({
       title: "Choose a release window",
       source: "Codex",
-      externalUrl: "codex://thread/thread-sanitized",
+      externalUrl: "codex://threads/thread-sanitized",
       blockedReasons: ["reply_requested"],
     });
   });
@@ -134,7 +134,7 @@ describe("runs route board mapping", () => {
         title: "Choose a release window",
         source: "Codex",
         reasons: ["reply_requested"],
-        open_url: "codex://thread/thread-sanitized",
+        open_url: "codex://threads/thread-sanitized",
       }],
     ).find((column) => column.id === "blocked")!.items[0]!;
     let renderer: TestRenderer.ReactTestRenderer;
@@ -149,7 +149,7 @@ describe("runs route board mapping", () => {
     expect(rendered).toContain("Codex");
     expect(rendered).toContain("Choose a release window");
     expect(renderer!.root.findByType("a").props.href).toBe(
-      "codex://thread/thread-sanitized",
+      "codex://threads/thread-sanitized",
     );
     expect(rendered).not.toContain("Answer Question");
 

@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use fabro_api::types::{
-    CodexBlockedReason, CodexBlockedThread, CodexBlockedThreadSource,
-    CodexBlockedThreadsResponse, CodexBlockedThreadsResponseUnavailableReason,
+    CodexBlockedReason, CodexBlockedThread, CodexBlockedThreadSource, CodexBlockedThreadsResponse,
+    CodexBlockedThreadsResponseUnavailableReason,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
@@ -27,9 +27,9 @@ pub(crate) type UnavailableReason = CodexBlockedThreadsResponseUnavailableReason
 
 pub(crate) fn unavailable(reason: UnavailableReason) -> BlockedThreadsResponse {
     BlockedThreadsResponse {
-        available: false,
+        available:          false,
         unavailable_reason: Some(reason),
-        data: Vec::new(),
+        data:               Vec::new(),
     }
 }
 
@@ -95,9 +95,7 @@ pub(crate) async fn reconcile(settings: &Settings) -> BlockedThreadsResponse {
             unavailable_reason: None,
             data,
         },
-        Ok(Err(_)) | Err(_) => {
-            unavailable(UnavailableReason::AppServerUnavailable)
-        }
+        Ok(Err(_)) | Err(_) => unavailable(UnavailableReason::AppServerUnavailable),
     }
 }
 
@@ -209,8 +207,7 @@ async fn reconcile_rpc(
                     "cursor": cursor,
                     "limit": 100,
                     "archived": false,
-                    "currentAccountOnly": true,
-                    "includedThreadIds": []
+                    "currentAccountOnly": true
                 }),
             )
             .await?;
@@ -398,6 +395,9 @@ fn explicitly_requests_reply(text: &str) -> bool {
     ]
     .iter()
     .any(|evidence| normalized.contains(evidence))
+        || normalized
+            .split_inclusive('?')
+            .any(|sentence| sentence.ends_with('?') && sentence.contains("may i "))
 }
 
 fn deep_link(thread_id: &str) -> Option<String> {
@@ -405,7 +405,7 @@ fn deep_link(thread_id: &str) -> Option<String> {
         && thread_id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
-    .then(|| format!("codex://thread/{thread_id}"))
+    .then(|| format!("codex://threads/{thread_id}"))
 }
 
 #[cfg(test)]
@@ -479,8 +479,7 @@ mod tests {
                     "cursor": null,
                     "limit": 100,
                     "archived": false,
-                    "currentAccountOnly": true,
-                    "includedThreadIds": []
+                    "currentAccountOnly": true
                 })
             )
         );
@@ -501,7 +500,7 @@ mod tests {
         assert_eq!(blocked[0].source, CodexBlockedThreadSource::Codex);
         assert_eq!(
             blocked[0].open_url.as_deref(),
-            Some("codex://thread/thread-sanitized")
+            Some("codex://threads/thread-sanitized")
         );
     }
 
@@ -509,6 +508,7 @@ mod tests {
     fn classifies_only_explicit_reply_evidence() {
         for positive in [
             "Please reply with one option.",
+            "May I add the notification permission? The setting is off.",
             "Let me know which path you prefer.",
             "Could you confirm the target?",
             "I need your input before continuing.",

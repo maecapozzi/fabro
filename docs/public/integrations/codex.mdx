@@ -6,7 +6,7 @@ description: "Show local Codex chats that explicitly need a reply in Fabro's Blo
 Fabro can add privacy-minimized Codex Desktop cards to the existing Runs board.
 The integration is local, read-only, and opt-in. A card contains only the
 persisted chat title, thread identifier, source (`Codex`), display reason, and
-an optional `codex://thread/...` link. Fabro does not return, log, or persist
+an optional `codex://threads/...` link. Fabro does not return, log, or persist
 transcript text.
 
 ## Compatibility and scope
@@ -43,10 +43,10 @@ Set these in the environment used to start the separate verification server:
 
 ```bash
 export FABRO_CODEX_INTEGRATION=1
-export FABRO_CODEX_BIN=/path/to/Codex.app/Contents/Resources/codex
+export FABRO_CODEX_BIN=/path/to/codex
 ```
 
-On macOS, supported `codex://thread/...` links are enabled by default. Set
+On macOS, supported `codex://threads/...` links are enabled by default. Set
 `FABRO_CODEX_DEEP_LINKS=0` to suppress them, or set it to `1` on another host
 where the installed Codex Desktop release has registered that scheme.
 
@@ -84,9 +84,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$token" |
 ```
 
 Use the hook configuration syntax supported by the installed Codex release to
-invoke that script for both event names. Hook reconciliation is an optimization
-for prompt updates; startup reconciliation and polling remain the source of
-truth after downtime.
+invoke that script for both event names. The Runs board still refreshes on its regular polling interval.
 
 ## Classification limitations
 
